@@ -39,9 +39,11 @@ const server = createServer(handler);
 server.listen(PORT, () => console.log(`Listening on ${PORT}, accepting records from ${ORIGIN}`));
 
 // Stop taking requests, let running ones (and their writes) finish, then exit.
+// Running requests finish their write and their whole answer before the server closes;
+// closing first could cut answers that are still being sent.
 process.on('SIGTERM', () => {
-  const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-  server.closeIdleConnections();
-  // Running requests finish their write and their answer, also when the client went away.
-  void Promise.all([closed, handler.drain()]).then(() => process.exit(0));
+  void handler.drain().then(() => {
+    server.close();
+    process.exit(0);
+  });
 });

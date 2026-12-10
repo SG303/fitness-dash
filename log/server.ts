@@ -129,6 +129,7 @@ export function createHandler(options: Options) {
   let queue: Promise<unknown> = Promise.resolve();
   let active = 0;
   let idle: (() => void) | null = null;
+  let stopping = false;
 
   /** Writes run one after another; each sees the file the previous one wrote. */
   function serialized<T>(task: () => Promise<T>): Promise<T> {
@@ -188,15 +189,31 @@ export function createHandler(options: Options) {
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     active += 1;
     try {
-      await route(req, res);
+      if (stopping) {
+        res.setHeader('Connection', 'close');
+        sendJson(res, 503, { error: 'shutting down' });
+      } else {
+        await route(req, res);
+      }
+      // A request counts until its answer is fully handed to the system, or the client is gone.
+      if (!res.writableFinished && !res.destroyed) {
+        await new Promise<void>((resolve) => {
+          res.once('finish', resolve);
+          res.once('close', resolve);
+        });
+      }
     } finally {
       active -= 1;
       if (active === 0) idle?.();
     }
   }
 
-  /** Resolves once no request is running and every queued write is done, for a graceful shutdown. */
+  /**
+   * For a graceful shutdown: refuses new requests and resolves once every
+   * running request has written its data and sent its answer.
+   */
   handle.drain = async (): Promise<void> => {
+    stopping = true;
     while (active > 0) await new Promise<void>((resolve) => (idle = resolve));
     await queue;
   };

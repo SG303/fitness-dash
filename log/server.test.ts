@@ -204,10 +204,15 @@ describe('log service', () => {
     const drain = handler.drain().then(() => (drained = true));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(drained).toBe(false);
+    // New requests are refused while draining.
+    expect((await post({ base_revision: 0, records: [entry()] })).status).toBe(503);
     release();
     await drain;
     expect((await onDisk()).revision).toBe(1);
-    await pending;
+    // The answer was sent completely before drain resolved.
+    const body = await (await pending).json();
+    expect(body.results).toEqual([{ status: 'accepted' }]);
+    expect(body.file.revision).toBe(1);
   });
 
   it('answers 409 when the server was restored to an older revision, and a recovery batch goes through', async () => {
