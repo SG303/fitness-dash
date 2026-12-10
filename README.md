@@ -11,7 +11,8 @@ came from a Hermes agent and is taken over unchanged), and shows:
 - workouts this month, weeks in a row with two workouts, volume this week, and
   the average duration of the last eight workouts with a known duration,
 - the next workout (the plans rotate in alphabetical order: A, B, C, A …) with
-  the last weights and notes per exercise,
+  the last weights and notes per exercise, and a button to start it,
+- logging a workout in the app, also without signal (see [Logging](#logging)),
 - volume per week (weight × reps of all sets) for the last 12 weeks,
 - progress per exercise: heaviest weight per workout (longest hold for timed
   exercises), new records, a hint when an exercise has not improved for four
@@ -127,9 +128,40 @@ Tailscale running) and choose "Install app" in Chrome, or "Add to Home Screen"
 in Safari. Switching back to the app reloads the data.
 
 The app keeps the last loaded data on the device and, over HTTPS, caches
-itself with a service worker, so it also opens without a connection and says
-so. The colour scheme follows the device or can be set to light or dark. Remove the proxy with
+itself with a service worker, so it also opens without a connection. The colour scheme follows the device or can be set to light or dark. Remove the proxy with
 `sudo tailscale serve --https=8443 off`.
+
+### Logging
+
+Logging switches on once the app has reached the log service on this
+address; on a deployment without it, the app only reads.
+
+- "Training starten" on the start page starts the next plan. The workout is
+  its own page (`#training`): every exercise shows the values from last time,
+  "Erledigt" takes them, "Anpassen" changes them for all sets or per set,
+  "Auslassen" logs a skip. Exercises can be done in any order, and an extra
+  exercise can be added for this workout only; the plan stays as it is.
+- Every step is saved on the phone first and then sent. Without signal the
+  records wait; the start page shows how many are not sent yet, and they go
+  out when the connection is back (while the app is open).
+- "Training beenden" ends the workout. A workout open for more than four
+  hours asks on the next open whether to end it, at the time of the last
+  logged exercise.
+- In the day view, "Bearbeiten" corrects an exercise, sets start and end, or
+  retracts a workout logged by mistake. Nothing is deleted: a correction is a
+  new entry that replaces the old one.
+- "Pläne" (`#plaene`) adds, removes, reorders and renames exercises, sets the
+  number of sets, and adds or removes plans. A new exercise is measured in
+  reps and weight, reps only or time; this cannot change later. Until it is
+  added to `EXERCISE_MUSCLES`, the muscle map lists it as not assigned.
+- "Exportieren" at the bottom of the start page saves a valid
+  `trainingsdaten.json` with everything the phone knows; records the server
+  refused and an open workout go into a `device_backup` section, which
+  "Importieren" restores on a phone.
+- Warnings that need attention stay visible: records the server refused,
+  "Server zurückgesetzt" (the server has an older file than the phone, for
+  example after a restore; the app offers to send what is missing), and
+  storage the browser may clear (install the app to keep it).
 
 ### Weight from Withings (optional)
 
@@ -171,6 +203,8 @@ npm run dev             # http://<host>:5173 with a temp copy of sample-data/tra
 DATA_DIR=/path/to/dir npm run dev   # with real data
 WEIGHT_DIR=/path/to/dir npm run dev # with a real gewichtsdaten.json
 npm test && npm run lint && npm run typecheck && npm run build
+npx playwright install chromium   # once
+npm run test:e2e        # end-to-end tests against the built app
 ```
 
 `sample-data/` holds fictional data in the same format, for training and weight.

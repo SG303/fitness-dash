@@ -1,7 +1,8 @@
-import { copyFileSync, mkdtempSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import type { Connect, Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
@@ -48,8 +49,39 @@ function dataFiles(): Plugin {
   };
 }
 
+/**
+ * Writes the list of all built files and a hash of their content into
+ * dist/sw.js, so every release installs a new service worker that caches the
+ * complete shell before it takes over.
+ */
+function precache(): Plugin {
+  let outDir = 'dist';
+  return {
+    name: 'precache',
+    apply: 'build',
+    configResolved: (config) => void (outDir = resolve(config.root, config.build.outDir)),
+    closeBundle() {
+      const files = readdirSync(outDir, { recursive: true, withFileTypes: true })
+        .filter((f) => f.isFile())
+        .map((f) => relative(outDir, join(f.parentPath, f.name)).split('\\').join('/'))
+        .filter((f) => f !== 'sw.js')
+        .sort();
+      const hash = createHash('sha256');
+      for (const f of files) hash.update(f).update(readFileSync(join(outDir, f)));
+      const urls = ['/', ...files.filter((f) => f !== 'index.html').map((f) => `/${f}`)];
+      const sw = join(outDir, 'sw.js');
+      const source = readFileSync(sw, 'utf8');
+      const built = source
+        .replace("const VERSION = 'dev';", `const VERSION = '${hash.digest('hex').slice(0, 12)}';`)
+        .replace("const PRECACHE = ['/'];", `const PRECACHE = ${JSON.stringify(urls)};`);
+      if (built === source) throw new Error('sw.js placeholders not found');
+      writeFileSync(sw, built);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [svelte(), dataFiles()],
+  plugins: [svelte(), dataFiles(), precache()],
   server: { port: 5173 },
   preview: { port: 4173 },
   test: { include: ['src/**/*.test.ts', 'withings/**/*.test.ts', 'log/**/*.test.ts'] },

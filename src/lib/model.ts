@@ -325,6 +325,11 @@ export function exerciseName(id: string, name?: string | null, names?: Map<strin
   return names?.get(id) ?? own(EXERCISE_NAMES, id) ?? name ?? humanize(id);
 }
 
+/** Display name of an exercise in the model: as in the charts, else from the plans or EXERCISE_NAMES. */
+export function nameOf(model: Model, id: string): string {
+  return model.exercises.find((e) => e.id === id)?.name ?? exerciseName(id, null, model.names);
+}
+
 /** Display names the plans set, by exercise_id. */
 function planNames(plans: Record<string, RawPlan>): Map<string, string> {
   const names = new Map<string, string>();

@@ -13,6 +13,9 @@ personal data; English for everything in the repo; talk to me in German.
 
 - Setup: `npm ci`
 - Test: `npm test`
+- End-to-end: `npm run test:e2e` (Playwright against the built app and the
+  real log service handler on a temp copy of the sample data; first run
+  `npx playwright install chromium`)
 - Lint and types: `npm run lint && npm run typecheck`
 - Run locally: `npm run dev` (binds 0.0.0.0, port 5173, temp copy of the
   sample data; `DATA_DIR=<dir>` copies real data instead)
@@ -67,9 +70,18 @@ versioned GitHub releases without build artifacts.
   long go in `EXERCISE_NAMES`. Hermes and `trainingsdaten.json` know
   nothing about muscles.
 - Navigation has no router: the muscle map is the page at `#muskelkarte`,
-  the weight the page at `#gewicht` (`App.svelte` switches on the hash). Keep
-  them in the main bundle, no lazy chunk, so the service worker caches them
-  for offline use.
+  the weight the page at `#gewicht`, the active workout `#training` and the
+  plan editor `#plaene` (`App.svelte` switches on the hash). Keep them in the
+  main bundle, no lazy chunk, so the service worker caches them for offline
+  use.
+- Logging is local-first. `src/lib/training.ts` (draft, records of a
+  workout, plan edits, export) and `src/lib/sync.ts` (replace rule, batches,
+  recovery) are pure and tested in `training.test.ts`; `src/lib/store.ts`
+  is the IndexedDB store (one transaction per change) and
+  `src/lib/device.svelte.ts` the sync loop and the reactive device state.
+  The view is the confirmed server file plus the unsent records; a server
+  file replaces the confirmed one only with a higher `revision` and all known
+  IDs. Logging switches on per origin once `/api/health` answered.
 - The weight is independent of the training data: `App.svelte` loads
   `gewichtsdaten.json` on its own, caches it on its own and hides everything
   about weight when the file is missing (404). Errors of one file never
@@ -100,10 +112,11 @@ versioned GitHub releases without build artifacts.
   for weight data, client IDs, secrets and the real callback URL.
 - UI copy is German (de-CH, "ss" instead of "ß"); code and docs are English.
 - Charts are hand-written SVG (no chart library). Every chart has a table view.
-- Offline: `App.svelte` keeps the last good data file in localStorage;
-  `public/sw.js` caches the app shell (network first, hashed `/assets/` cache
-  first) and never touches `/data/` or `/withings/`. Bump `CACHE` in `sw.js` when its caching
-  rules change.
+- Offline: the device store keeps the last confirmed data file (the weight
+  stays in localStorage). `public/sw.js` serves the app shell from a cache
+  per release: the build (`precache` in `vite.config.ts`) writes the file
+  list and a content hash into it, `install` caches everything before the
+  worker takes over, and it never touches `/data/`, `/api/` or `/withings/`.
 - Colours are `light-dark()` pairs in `src/app.css`; `data-theme` on `<html>`
   (set by `src/lib/theme.ts`) forces light or dark.
 

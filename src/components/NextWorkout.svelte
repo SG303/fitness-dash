@@ -2,7 +2,8 @@
   import { formatLongDate, formatValue } from '../lib/format';
   import type { NextWorkout } from '../lib/model';
 
-  let { next }: { next: NextWorkout } = $props();
+  /** `action` is the start (or continue) button, shown where logging is possible. */
+  let { next, action = null }: { next: NextWorkout; action?: { label: string; onclick: () => void } | null } = $props();
 </script>
 
 <section class="next" aria-labelledby="next-title">
@@ -13,6 +14,10 @@
     <p class="section-note">
       Training {next.plan} ist noch nicht erfasst. Nach dem ersten Training {next.plan} stehen hier deine letzten Gewichte.
     </p>
+  {/if}
+
+  {#if action}
+    <button type="button" class="start" onclick={action.onclick}>{action.label}</button>
   {/if}
 
   {#if next.items.length > 0}
@@ -64,6 +69,19 @@
 
   .items {
     margin-top: 1rem;
+  }
+
+  .start {
+    width: 100%;
+    min-height: 3.25rem;
+    margin-top: 1rem;
+    border: 0;
+    border-radius: 999px;
+    background: var(--green);
+    color: var(--raised);
+    font-size: var(--step-0);
+    font-weight: 700;
+    cursor: pointer;
   }
 
   .item {

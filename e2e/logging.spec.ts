@@ -1,0 +1,129 @@
+import { expect, test, type Page } from '@playwright/test';
+
+interface File {
+  revision?: number;
+  sessions: Record<string, { status: string; ended_at?: string | null; plan: string }>;
+  performance_entries: { entry_id: string; session_id: string; entry_type: string }[];
+  plans?: Record<string, { exercises: { exercise_id: string }[] }>;
+}
+
+const server = async (page: Page): Promise<File> => (await page.request.get('/data/trainingsdaten.json')).json();
+
+/** Opens the app and waits until the log service switched logging on. */
+async function openApp(page: Page) {
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: /^Training [A-Z] (starten|fortsetzen)$|^Training starten$/ })).toBeVisible();
+}
+
+async function start(page: Page): Promise<Set<string>> {
+  const before = new Set(Object.keys((await server(page)).sessions));
+  await page.getByRole('button', { name: 'Training starten' }).click();
+  await expect(page).toHaveURL(/#training$/);
+  return before;
+}
+
+async function newSession(page: Page, before: Set<string>): Promise<string> {
+  let id = '';
+  await expect(async () => {
+    id = Object.keys((await server(page)).sessions).find((s) => !before.has(s)) ?? '';
+    expect(id).not.toBe('');
+  }).toPass();
+  return id;
+}
+
+const unsent = (page: Page) => page.getByRole('button', { name: /nicht gesendet|Sendet/ });
+
+test('logs a workout: start, finish and skip exercises, end', async ({ page }) => {
+  await openApp(page);
+  const before = await start(page);
+  const exercises = page.getByRole('listitem').filter({ has: page.getByRole('heading', { level: 2 }) });
+  await exercises.nth(0).getByRole('button', { name: 'Erledigt' }).click();
+  await exercises.nth(1).getByRole('button', { name: 'Auslassen' }).click();
+  await expect(page.getByText('2 von 7 Übungen erfasst')).toBeVisible();
+  await page.getByRole('button', { name: 'Training beenden' }).click();
+  await page.getByRole('button', { name: 'Training beenden' }).click();
+  await expect(page).not.toHaveURL(/#training/);
+  await expect(page.getByText(/^Heute: Training [A-Z]\.$/)).toBeVisible();
+
+  const id = await newSession(page, before);
+  await expect(async () => {
+    const file = await server(page);
+    expect(file.sessions[id].status).toBe('completed');
+    expect(file.performance_entries.filter((e) => e.session_id === id).map((e) => e.entry_type)).toEqual([
+      'reported_performance',
+      'reported_skip',
+    ]);
+  }).toPass();
+});
+
+test('logs offline and sends every record exactly once when back online', async ({ page, context }) => {
+  await openApp(page);
+  const before = await start(page);
+  const id = await newSession(page, before);
+
+  await context.setOffline(true);
+  const exercises = page.getByRole('listitem').filter({ has: page.getByRole('heading', { level: 2 }) });
+  await exercises.nth(0).getByRole('button', { name: 'Erledigt' }).click();
+  await exercises.nth(1).getByRole('button', { name: 'Erledigt' }).click();
+  await exercises.nth(2).getByRole('button', { name: 'Auslassen' }).click();
+  await page.getByRole('button', { name: 'Training beenden' }).click();
+  await page.getByRole('button', { name: 'Training beenden' }).click();
+  await expect(unsent(page)).toHaveText('4 Einträge nicht gesendet');
+  // The workout shows on the device before the server has it.
+  await expect(page.getByText(/^Heute: Training [A-Z]\.$/)).toBeVisible();
+
+  await context.setOffline(false);
+  await expect(unsent(page)).toBeHidden({ timeout: 15_000 });
+  const file = await server(page);
+  const entries = file.performance_entries.filter((e) => e.session_id === id);
+  expect(entries).toHaveLength(3);
+  expect(new Set(entries.map((e) => e.entry_id)).size).toBe(3);
+  expect(file.sessions[id].status).toBe('completed');
+});
+
+test('continues a workout after a reload', async ({ page }) => {
+  await openApp(page);
+  await start(page);
+  const exercises = page.getByRole('listitem').filter({ has: page.getByRole('heading', { level: 2 }) });
+  await exercises.nth(0).getByRole('button', { name: 'Erledigt' }).click();
+  await expect(page.getByText('1 von 7 Übungen erfasst')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('1 von 7 Übungen erfasst')).toBeVisible();
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: /^Training [A-Z] fortsetzen$/ })).toBeVisible();
+  await page.getByRole('button', { name: /fortsetzen$/ }).click();
+  await page.getByRole('button', { name: /Training verwerfen/ }).click();
+  await page.getByRole('button', { name: 'Training verwerfen' }).click();
+  await expect(page.getByRole('button', { name: 'Training starten' })).toBeVisible();
+});
+
+test('adds an extra exercise without changing the plan', async ({ page }) => {
+  await openApp(page);
+  await start(page);
+  const plansBefore = (await server(page)).plans;
+  await page.getByRole('button', { name: 'Übung für heute hinzufügen' }).click();
+  await page.getByLabel('Oder neue Übung').fill('Klimmzug');
+  await page.getByLabel('Nur Wiederholungen').check();
+  await page.getByRole('button', { name: 'Neue Übung hinzufügen' }).click();
+  const extra = page.getByRole('listitem').filter({ hasText: 'Klimmzug' });
+  await expect(extra.getByText('nur heute')).toBeVisible();
+  await extra.getByRole('button', { name: 'Erledigt' }).click();
+  await page.getByRole('button', { name: 'Training beenden' }).click();
+  await page.getByRole('button', { name: 'Training beenden' }).click();
+  await expect(page).not.toHaveURL(/#training/);
+  await expect(unsent(page)).toBeHidden({ timeout: 15_000 });
+  const file = await server(page);
+  expect(file.performance_entries.some((e) => (e as { exercise_id?: string }).exercise_id === 'klimmzug')).toBe(true);
+  expect(JSON.stringify(file.plans)).not.toContain('klimmzug');
+  if (plansBefore) expect(file.plans).toEqual(plansBefore);
+});
+
+test('exports a valid file with a device backup', async ({ page }) => {
+  await openApp(page);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Exportieren' }).click();
+  const file = JSON.parse(await (await (await download).createReadStream()).toArray().then((c) => Buffer.concat(c).toString('utf8')));
+  expect(file.schema_version).toBe(1);
+  expect(Array.isArray(file.performance_entries)).toBe(true);
+  expect(file.device_backup).toMatchObject({ rejected: [], draft: null });
+});

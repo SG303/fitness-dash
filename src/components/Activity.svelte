@@ -3,6 +3,7 @@
   import { formatLongDate, formatMonthShort, formatWhole, plural } from '../lib/format';
   import type { Snippet } from 'svelte';
   import type { Model } from '../lib/model';
+  import type { RawData } from '../lib/types';
   import DayDetail from './DayDetail.svelte';
 
   const MAX_WEEKS = 53;
@@ -10,7 +11,7 @@
   const LABEL_WIDTH = 28;
   const WEEKDAYS = ['Mo', '', 'Mi', '', 'Fr', '', ''];
 
-  let { model, children }: { model: Model; children?: Snippet } = $props();
+  let { model, data, canEdit = false, children }: { model: Model; data: RawData; canEdit?: boolean; children?: Snippet } = $props();
 
   let picked = $state<string | null>(null);
   const selected = $derived(picked && model.workoutsByDate.has(picked) ? picked : (model.lastWorkout?.date ?? null));
@@ -109,7 +110,7 @@
   {@render children?.()}
 
   {#if selected}
-    <DayDetail {model} date={selected} onpick={(date: string) => (picked = date)} />
+    <DayDetail {model} {data} {canEdit} date={selected} onpick={(date: string) => (picked = date)} />
   {/if}
 </section>
 

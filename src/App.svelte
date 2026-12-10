@@ -1,8 +1,11 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { todayIn } from './lib/dates';
-  import { formatTimestamp } from './lib/format';
-  import { DataError, buildModel, buildWeight, parseData, parseWeightData, type Model, type WeightModel } from './lib/model';
+  import { HttpStatusError, checkHealth, device, exportText, init, record, refresh, sync, watch } from './lib/device.svelte';
+  import { formatTimestamp, plural } from './lib/format';
+  import { DataError, buildModel, buildWeight, nameOf, parseData, parseWeightData, type Model, type WeightModel } from './lib/model';
+  import { isStale, planRecord, startWorkout } from './lib/training';
+  import type { RawData } from './lib/types';
   import Activity from './components/Activity.svelte';
   import Stats from './components/Stats.svelte';
   import NextWorkout from './components/NextWorkout.svelte';
@@ -13,21 +16,43 @@
   import MuscleTeaser from './components/MuscleTeaser.svelte';
   import WeightPage from './components/WeightPage.svelte';
   import WeightTeaser from './components/WeightTeaser.svelte';
+  import TrainingPage from './components/TrainingPage.svelte';
+  import PlanEditor from './components/PlanEditor.svelte';
+  import DeviceAlerts from './components/DeviceAlerts.svelte';
+  import DataTools from './components/DataTools.svelte';
+  import StalePrompt from './components/StalePrompt.svelte';
 
-  const DATA_URL = '/data/trainingsdaten.json';
-  const CACHE_KEY = 'fitness-dash:data';
   const TIMEOUT_MS = 8000;
+  /** Legacy cache of the training file from before the device store; read once as a fallback. */
+  const CACHE_KEY = 'fitness-dash:data';
   /** Weight from the optional Withings service; 404 when it is not set up. */
   const WEIGHT_URL = '/data/gewichtsdaten.json';
   const WEIGHT_CACHE_KEY = 'fitness-dash:weight';
-  /** The muscle map and the weight are pages of their own at these hashes, so back gestures, bookmarks and reloads work. */
+  /** Pages of their own at these hashes, so back gestures, bookmarks and reloads work. */
   const MAP_HASH = '#muskelkarte';
   const WEIGHT_HASH = '#gewicht';
-  type Page = 'home' | 'map' | 'weight';
-  const pageFor = (hash: string): Page => (hash === MAP_HASH ? 'map' : hash === WEIGHT_HASH ? 'weight' : 'home');
-  const TITLES: Record<Page, string> = { home: 'Fitness-Dash', map: 'Muskelkarte – Fitness-Dash', weight: 'Gewicht – Fitness-Dash' };
+  const TRAINING_HASH = '#training';
+  const PLANS_HASH = '#plaene';
+  type Page = 'home' | 'map' | 'weight' | 'training' | 'plans';
+  const HASHES: Record<string, Page> = { [MAP_HASH]: 'map', [WEIGHT_HASH]: 'weight', [TRAINING_HASH]: 'training', [PLANS_HASH]: 'plans' };
+  const pageFor = (hash: string): Page => HASHES[hash] ?? 'home';
+  const TITLES: Record<Page, string> = {
+    home: 'Fitness-Dash',
+    map: 'Muskelkarte – Fitness-Dash',
+    weight: 'Gewicht – Fitness-Dash',
+    training: 'Training – Fitness-Dash',
+    plans: 'Pläne – Fitness-Dash',
+  };
+  const FOCUS: Record<Page, string> = {
+    home: '.nav',
+    map: '#map-title',
+    weight: '#weight-title',
+    training: '#training-title',
+    plans: '#plans-title',
+  };
 
-  let model = $state<Model | null>(null);
+  let model = $state.raw<Model | null>(null);
+  let data = $state.raw<RawData | null>(null);
   let error = $state<string | null>(null);
   let loading = $state(true);
   let lastBody = '';
@@ -35,6 +60,8 @@
   let weight = $state<WeightModel | null>(null);
   let lastWeightBody = '';
   let lastWeightToday = '';
+  let staleDismissed = $state(false);
+  let startFailed = $state<string | null>(null);
 
   let page = $state<Page>(pageFor(location.hash));
   /** Opened from the start page in this session: "Zurück" can then go back in the history. */
@@ -51,12 +78,10 @@
     page = next;
     await tick();
     window.scrollTo(0, next === 'home' ? homeScroll : 0);
-    const focus = { home: '.nav', map: '#map-title', weight: '#weight-title' }[next];
-    document.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
+    document.querySelector<HTMLElement>(FOCUS[next])?.focus({ preventScroll: true });
   }
 
-  function back(event: MouseEvent) {
-    event.preventDefault();
+  function goHome() {
     if (openedFromHome) {
       history.back();
     } else {
@@ -66,34 +91,57 @@
     }
   }
 
+  function back(event: MouseEvent) {
+    event.preventDefault();
+    goHome();
+  }
+
+  function open(hash: string) {
+    location.hash = hash;
+  }
+
   const hasWeight = $derived((weight?.days.length ?? 0) > 0);
+  const canLog = $derived(device.logging && !device.storeError && data !== null);
+  const stale = $derived(device.draft !== null && !staleDismissed && isStale(device.draft, new Date()));
 
   $effect(() => {
     document.title = TITLES[page];
   });
 
+  // The view follows the device store: confirmed file plus unsent records.
+  $effect(() => {
+    const view = device.view;
+    if (view === null) return;
+    try {
+      show(view);
+    } catch (e) {
+      error = e instanceof DataError ? e.message : 'trainingsdaten.json ist kein gültiges JSON.';
+    }
+  });
+
   /** Builds the view from a JSON body; skips the work when nothing changed. */
   function show(body: string) {
-    const data = parseData(JSON.parse(body));
-    const today = todayIn(data.timezone);
+    const parsed = parseData(JSON.parse(body));
+    const today = todayIn(parsed.timezone);
     if (body !== lastBody || today !== lastToday) {
-      model = buildModel(data, today);
+      data = parsed;
+      model = buildModel(parsed, today);
       lastBody = body;
       lastToday = today;
     }
   }
 
   function showWeight(body: string) {
-    const data = parseWeightData(JSON.parse(body));
-    const today = todayIn(data.timezone);
+    const parsed = parseWeightData(JSON.parse(body));
+    const today = todayIn(parsed.timezone);
     if (body !== lastWeightBody || today !== lastWeightToday) {
-      weight = buildWeight(data, today);
+      weight = buildWeight(parsed, today);
       lastWeightBody = body;
       lastWeightToday = today;
     }
   }
 
-  // The last good files stay on the device, so the app opens instantly and works offline.
+  // The last good weight file stays on the device, so the app opens instantly and works offline.
   function readCache(key: string): string | null {
     try {
       return localStorage.getItem(key);
@@ -135,33 +183,54 @@
     loading = true;
     void loadWeight();
     try {
-      const response = await fetch(DATA_URL, { cache: 'no-cache', signal: AbortSignal.timeout(TIMEOUT_MS) });
-      if (response.status === 404) {
-        throw new DataError('trainingsdaten.json wurde nicht gefunden (HTTP 404). Prüfe DATA_DIR in der .env-Datei.');
-      }
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const body = await response.text();
-      show(body);
-      writeCache(CACHE_KEY, body);
+      await checkHealth();
+      await refresh();
       error = null;
+      void sync();
     } catch (e) {
-      if (e instanceof DataError) error = e.message;
-      else if (e instanceof SyntaxError) error = 'trainingsdaten.json ist kein gültiges JSON. Hermes schreibt die Datei vielleicht gerade; lade in ein paar Sekunden neu.';
-      else error = 'Keine Verbindung zum Server. Prüfe Internet und Tailscale.';
+      if (e instanceof HttpStatusError && e.status === 404) {
+        error = 'trainingsdaten.json wurde nicht gefunden (HTTP 404). Prüfe DATA_DIR in der .env-Datei.';
+      } else if (e instanceof SyntaxError) {
+        error = 'trainingsdaten.json ist kein gültiges JSON. Lade in ein paar Sekunden neu.';
+      } else if (e instanceof DataError) {
+        error = e.message;
+      } else if (device.storeError) {
+        error = device.storeError;
+      } else {
+        error = 'Keine Verbindung zum Server. Prüfe Internet und Tailscale.';
+      }
     } finally {
       loading = false;
     }
   }
 
+  function start() {
+    if (!data || !model?.next) return;
+    const current = model;
+    const now = new Date();
+    const { draft, record: session } = startWorkout(data, model.next.plan, (id) => nameOf(current, id), now);
+    // Plans derived from the history would follow this workout's deviations: store them before it starts.
+    const plans = data.plans ? [] : Object.entries(model.plans).map(([key, p]) => planRecord(key, p.exercises, p.removed, undefined, now));
+    record([...plans, session], draft)
+      .then(() => {
+        startFailed = null;
+        open(TRAINING_HASH);
+      })
+      .catch(() => (startFailed = 'Training nicht gestartet: Der Gerätespeicher hat den Schritt abgelehnt.'));
+  }
+
+  function download() {
+    const text = exportText(new Date());
+    if (!text) return;
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `trainingsdaten-${todayIn(data?.timezone ?? 'Europe/Zurich')}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   onMount(() => {
-    const cached = readCache(CACHE_KEY);
-    if (cached) {
-      try {
-        show(cached);
-      } catch {
-        // A broken cache entry is replaced by the next successful load.
-      }
-    }
     const cachedWeight = readCache(WEIGHT_CACHE_KEY);
     if (cachedWeight) {
       try {
@@ -170,12 +239,27 @@
         // Replaced by the next successful load.
       }
     }
-    load();
+    void init().then(() => {
+      // Before the device store existed, the last file lived in localStorage: show it until the first load.
+      if (device.view === null) {
+        const cached = readCache(CACHE_KEY);
+        if (cached) {
+          try {
+            show(cached);
+          } catch {
+            // Replaced by the next successful load.
+          }
+        }
+      }
+      return load();
+    });
     window.addEventListener('hashchange', route);
     // Opening the app from the home screen or switching back to the tab fetches fresh data.
     const onVisible = () => document.visibilityState === 'visible' && load();
     document.addEventListener('visibilitychange', onVisible);
+    const unwatch = watch();
     return () => {
+      unwatch();
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('hashchange', route);
     };
@@ -190,30 +274,58 @@
         Zurück
       </a>
     {:else}
-      <a class="nav" href={MAP_HASH}>Muskelkarte</a>
+      <span class="links">
+        <a class="nav" href={MAP_HASH}>Muskelkarte</a>
+        {#if canLog}<a class="nav" href={PLANS_HASH}>Pläne</a>{/if}
+      </span>
     {/if}
-    <ThemeSwitch />
+    {#if device.outbox.length > 0}
+      <button type="button" class="unsent" onclick={() => sync()} title={device.sendError ?? 'Jetzt senden'}>
+        {device.syncing ? 'Sendet …' : `${plural(device.outbox.length, 'Eintrag', 'Einträge')} nicht gesendet`}
+      </button>
+    {/if}
   </div>
+
+  <DeviceAlerts onexport={download} />
+  {#if stale && device.draft && data}
+    <StalePrompt draft={device.draft} timeZone={data.timezone} ondismiss={() => (staleDismissed = true)} />
+  {/if}
+
   {#if page === 'weight' && weight}
     <WeightPage {weight} workoutDates={model ? model.workouts.map((w) => w.date) : null} />
-  {:else if model}
+  {:else if page === 'training' && device.draft && data && model}
+    <TrainingPage draft={device.draft} {data} {model} onclose={goHome} />
+  {:else if page === 'plans' && data && model}
+    <PlanEditor {data} {model} />
+  {:else if model && data}
     {#if error}
       <p class="banner" role="status">{error} Angezeigt wird der zuletzt geladene Stand.</p>
+    {/if}
+    {#if startFailed}
+      <p class="banner" role="alert">{startFailed}</p>
     {/if}
 
     {#if page === 'map'}
       <MuscleMap {model} />
     {:else}
-      <Activity {model}>
+      {#if page === 'training'}
+        <p class="banner" role="status">Gerade läuft kein Training. Starte eines beim nächsten Training unten.</p>
+      {/if}
+      {@const action = device.draft
+        ? { label: `Training ${device.draft.session.plan} fortsetzen`, onclick: () => open(TRAINING_HASH) }
+        : canLog
+          ? { label: 'Training starten', onclick: start }
+          : null}
+      <Activity {model} {data} canEdit={canLog}>
         {#if model.workouts.length > 0}
           <Stats {model} />
           <MuscleTeaser {model} href={MAP_HASH} />
           {#if hasWeight && weight}
             <WeightTeaser {weight} href={WEIGHT_HASH} />
           {/if}
-          {#if model.next}
-            <NextWorkout next={model.next} />
-          {/if}
+        {/if}
+        {#if model.next && (model.workouts.length > 0 || action)}
+          <NextWorkout next={model.next} {action} />
         {/if}
       </Activity>
 
@@ -221,7 +333,7 @@
         <WeeklyVolume weeks={model.weeks} />
         <ExerciseList exercises={model.exercises} />
       {:else}
-        <p class="empty">Sobald Hermes das erste Training speichert, erscheinen hier Kennzahlen, Gewichte und Verlauf.</p>
+        <p class="empty">Sobald das erste Training erfasst ist, erscheinen hier Kennzahlen, Gewichte und Verlauf.</p>
         {#if hasWeight && weight}
           <WeightTeaser {weight} href={WEIGHT_HASH} />
         {/if}
@@ -229,10 +341,18 @@
     {/if}
 
     <footer class="footer">
-      <p>Daten von Hermes, Stand {formatTimestamp(model.updatedAt, model.timeZone)}</p>
+      <p>Datenstand {formatTimestamp(model.updatedAt, model.timeZone)}</p>
       <button type="button" class="reload" onclick={load} disabled={loading}>
         {loading ? 'Lädt …' : 'Neu laden'}
       </button>
+      {#if page === 'home'}
+        <div class="settings">
+          <ThemeSwitch />
+          {#if device.logging || device.hasLocalData}
+            <DataTools onexport={download} />
+          {/if}
+        </div>
+      {/if}
     </footer>
   {:else if error}
     <section class="failure" role="alert">
@@ -241,6 +361,9 @@
       <button type="button" class="reload" onclick={load} disabled={loading}>Erneut versuchen</button>
       {#if hasWeight}
         <a class="nav" href={WEIGHT_HASH}>Gewicht ansehen</a>
+      {/if}
+      {#if device.hasLocalData}
+        <DataTools onexport={download} />
       {/if}
     </section>
   {/if}
@@ -273,6 +396,32 @@
     font-size: var(--step--1);
     font-weight: 600;
     text-decoration: none;
+  }
+
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .unsent {
+    min-height: calc(2rem + 6px);
+    padding: 0 0.9rem;
+    border: 1px dashed var(--ink-3);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ink-2);
+    font-size: var(--step--1);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .settings {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    flex-basis: 100%;
   }
 
   .nav:hover {
