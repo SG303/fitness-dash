@@ -157,7 +157,8 @@ address; on a deployment without it, the app only reads.
 - "Exportieren" at the bottom of the start page saves a valid
   `trainingsdaten.json` with everything the phone knows; records the server
   refused and an open workout go into a `device_backup` section, which
-  "Importieren" restores on a phone.
+  "Importieren" restores on a phone. The export is an archive and a way back
+  onto a phone; restore the server from the host backups instead.
 - Warnings that need attention stay visible: records the server refused,
   "Server zurückgesetzt" (the server has an older file than the phone, for
   example after a restore; the app offers to send what is missing), and

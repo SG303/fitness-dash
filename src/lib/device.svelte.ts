@@ -5,7 +5,7 @@
  */
 import { applyRecords, revisionOf, type LogRecord } from './records';
 import { commit, loadState, type Change, type OutboxItem, type StoredRejected } from './store';
-import { canReplace, firstBatch, looksRestored, recoveryRecords } from './sync';
+import { canReplace, containsAll, firstBatch, looksRestored, recoveryRecords } from './sync';
 import { buildExport, readBackup, type Draft, type RejectedItem } from './training';
 import type { RawData } from './types';
 
@@ -208,8 +208,12 @@ export async function sync(): Promise<void> {
           if (r.status === 'rejected') reject.push({ id: batch[i].id, reason: r.reason ?? 'abgelehnt' });
           else acknowledge.push(batch[i].id);
         });
-        if (canReplace(parsed(device.confirmed), answer.file)) {
+        const confirmed = parsed(device.confirmed);
+        if (canReplace(confirmed, answer.file)) {
           await save({ acknowledge, reject, set: { confirmed: JSON.stringify(answer.file) } });
+        } else if (!looksRestored(confirmed, answer.file)) {
+          // The batch changed nothing (every record refused): keep the confirmed file.
+          await save({ acknowledge, reject });
         } else {
           // The server lost data: keep the confirmed file and every unsent record; the recovery sends them again.
           await save({ set: { restored: true } });
@@ -252,10 +256,10 @@ export async function recover(): Promise<void> {
         server = answer.file;
         pending = pending.slice(batch.length);
       }
-      // Refused records stay visible in the rejected list; the warning ends once the server holds every session and entry.
+      // The server now holds everything recoveryRecords compared, whatever its revision; refused records stay visible.
       await save({
         addRejected: refused,
-        ...(canReplace(confirmed, server) && { set: { confirmed: JSON.stringify(server), restored: null } }),
+        ...(containsAll(confirmed, server) && { set: { confirmed: JSON.stringify(server), restored: null } }),
       });
     });
     device.sendError = null;

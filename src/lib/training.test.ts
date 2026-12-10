@@ -131,9 +131,7 @@ describe('sync rules', () => {
     const confirmed = { ...sample(), revision: 3 };
     expect(canReplace(null, confirmed)).toBe(true);
     expect(canReplace(confirmed, { ...confirmed, revision: 4 })).toBe(true);
-    // Equal revision: a batch that changed nothing, or a restore from this phone's export.
-    expect(canReplace(confirmed, { ...confirmed, revision: 3 })).toBe(true);
-    expect(canReplace(confirmed, { ...confirmed, revision: 2 })).toBe(false);
+    expect(canReplace(confirmed, { ...confirmed, revision: 3 })).toBe(false);
     const lost = { ...confirmed, revision: 9, performance_entries: confirmed.performance_entries.slice(1) };
     expect(canReplace(confirmed, lost)).toBe(false);
     expect(containsAll(confirmed, lost)).toBe(false);

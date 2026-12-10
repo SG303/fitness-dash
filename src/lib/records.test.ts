@@ -197,6 +197,9 @@ describe('applyRecords', () => {
     ]);
     const plan = planRecord({ exercises: [{ exercise_id: 'new_press', name: 'Neu', measurement: 'reps_weight', sets: 3 }] });
     expect(applyRecords(file, [plan]).results).toEqual([{ status: 'accepted' }]);
+    // Saving another plan first stores the derived ones; their guess still fixes nothing.
+    const other = planRecord({ plan: 'B', exercises: [{ exercise_id: 'row', name: null, measurement: 'reps', sets: 3 }] });
+    expect(applyRecords(file, [other, plan]).results.map((r) => r.status)).toEqual(['accepted', 'accepted']);
   });
 
   it('keeps the measurement of an exercise fixed', () => {
