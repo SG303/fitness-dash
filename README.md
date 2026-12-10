@@ -39,13 +39,78 @@ optional Withings service below, which fetches body weight.
 Requires Docker with Compose.
 
 ```sh
-cp .env.example .env    # set DATA_DIR to the directory that holds trainingsdaten.json
+cp .env.example .env    # set DATA_DIR, PORT and APP_ORIGIN
 docker compose up -d --build
 ```
 
-The dashboard listens on all interfaces on `PORT` (default 8090). The data
-directory is mounted read-only, and only `trainingsdaten.json` is served from
-it. There is no login: keep the port inside your LAN or tailnet.
+Two containers start: Caddy serves the app and `trainingsdaten.json`, and the
+log service (`log/`) is the only writer of that file. Caddy forwards `/api/*`
+to it; the log service sits on an internal network and has no port of its
+own. The data directory must belong to uid 1000 and must already contain
+`trainingsdaten.json` (for a fresh start, copy `sample-data/trainingsdaten.json`):
+the log service never creates the file and reports itself unhealthy while it
+is missing or broken. Only `trainingsdaten.json` is served from the directory.
+
+`APP_ORIGIN` is the exact origin the app is opened from (for example
+`https://fitness.example.com`); the log service refuses records from any
+other origin and does not start without it.
+
+The dashboard listens on all interfaces on `PORT` (default 8090). There is no
+login, and this port reaches an endpoint that writes your data: use it for
+local tests only and never publish it on a host without a firewall. In
+production, see [Tailnet-only access](#tailnet-only-access).
+
+### Log service
+
+- `GET /api/health`: 200 with the file's `revision` when the data file is
+  valid, else 503 (used as the container healthcheck).
+- `POST /api/records`: a batch `{ "base_revision", "recovery"?, "records" }`
+  of at most 100 records and 256 KB; the records and their rules are in
+  `src/lib/records.ts`. The answer lists `accepted`, `duplicate` or
+  `rejected` per record, with the new file and its `revision`. When the file
+  on disk has a lower `revision` than `base_revision`, the server was restored
+  from a backup and answers 409 without writing.
+
+Every write goes to a temp file next to the data file, is synced to disk and
+renamed over it, so the nightly backup of the directory always sees a whole
+file and the service does not need stopping for it.
+
+To restore the file from a backup: stop the log service
+(`docker compose stop log`), check that the backup is valid JSON with
+`schema_version` 1, copy it next to the data file and rename it over
+`trainingsdaten.json`, then `docker compose start log`. The app notices the
+older file and offers to send what the server is missing.
+
+### Tailnet-only access
+
+The app has no login. In production it must only be reachable from your
+tailnet, enforced at the reverse proxy in front of Caddy. With Traefik:
+
+- An IP allowlist middleware with `100.64.0.0/10` and `fd7a:115c:a1e0::/48`
+  on every router that targets the web service (HTTPS and any plain-HTTP
+  router that does more than redirect), covering all paths (`/`, `/data/*`,
+  `/api/*`, `/withings/*`).
+- No `ipStrategy` on the allowlist, so it checks the TCP remote address and
+  never `X-Forwarded-For`; check first that Traefik sees the real client IPs.
+- `exposedByDefault=false`, or labels that define only these routers.
+- No WAN port forwarded to 80/443 (an ISP CGNAT address in `100.64.0.0/10`
+  would otherwise pass).
+- No published host port on the web container; the log service stays on its
+  internal network.
+
+Acceptance tests from a LAN device that is not on the tailnet; each must fail
+to reach the app:
+
+```sh
+curl -sv https://fitness.example.com/                                   # plain
+curl -sv -H 'X-Forwarded-For: 100.64.0.1' https://fitness.example.com/   # forged header
+curl -sv -6 https://fitness.example.com/                                # over IPv6
+curl -sv http://fitness.example.com/api/health                          # plain HTTP on :80
+curl -sv -H 'Host: anything.example.com' http://<host-ip>/              # arbitrary Host
+```
+
+Residual risk: other containers on the proxy network can reach Caddy
+directly. The log service's Origin check stops browsers, not such clients.
 
 ### Install as an app
 
@@ -101,13 +166,16 @@ workout Hermes logged have no workout count.
 
 ```sh
 npm ci
-npm run dev             # http://<host>:5173 with sample-data/trainingsdaten.json
+npm run dev             # http://<host>:5173 with a temp copy of sample-data/trainingsdaten.json
 DATA_DIR=/path/to/dir npm run dev   # with real data
 WEIGHT_DIR=/path/to/dir npm run dev # with a real gewichtsdaten.json
 npm test && npm run lint && npm run typecheck && npm run build
 ```
 
 `sample-data/` holds fictional data in the same format, for training and weight.
+The dev server answers `/api/*` with the log service's handler against a
+temporary copy of the training file, so logged records show up on reload and
+the original stays untouched.
 
 ## Data format
 

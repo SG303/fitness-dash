@@ -6,6 +6,14 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Log service (`log/`, a second container): the only writer of
+  `trainingsdaten.json`. It takes records from the app on `/api/records`,
+  writes them atomically and counts a `revision` up on every write;
+  `/api/health` reports whether the data file is usable. Set `APP_ORIGIN`
+  in `.env`. `npm run dev` runs it against a temporary copy of the data.
+
 ### Changed
 
 - The next workout follows the plans in the data file (`plans`) in

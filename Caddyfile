@@ -18,6 +18,14 @@
 		file_server
 	}
 
+	# Log service: the only writer of trainingsdaten.json.
+	handle /api/* {
+		request_body {
+			max_size 300KB
+		}
+		reverse_proxy log:8080
+	}
+
 	# Weight from the optional Withings service; 404 while it has not synced.
 	handle /data/gewichtsdaten.json {
 		root * /srv/weight

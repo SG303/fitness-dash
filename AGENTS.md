@@ -14,9 +14,10 @@ personal data; English for everything in the repo; talk to me in German.
 - Setup: `npm ci`
 - Test: `npm test`
 - Lint and types: `npm run lint && npm run typecheck`
-- Run locally: `npm run dev` (binds 0.0.0.0, port 5173, sample data;
-  `DATA_DIR=<dir>` for real data)
-- Run as a service: `docker compose up -d --build` (port from `.env`, default 8090)
+- Run locally: `npm run dev` (binds 0.0.0.0, port 5173, temp copy of the
+  sample data; `DATA_DIR=<dir>` copies real data instead)
+- Run as a service: `docker compose up -d --build` (port and `APP_ORIGIN` from
+  `.env`, default port 8090)
 - With the Withings sync: `docker compose --profile withings up -d --build`
 
 ## Release
@@ -79,6 +80,14 @@ versioned GitHub releases without build artifacts.
 - Mount the data directory, not the file: Hermes replaces the file, and a
   single-file bind mount would keep the old inode. `Caddyfile` exposes only
   `/data/trainingsdaten.json`; the directory also holds private photos.
+- The log service lives in `log/`: `server.ts` holds the HTTP handler and the
+  file I/O (tested against temp files in `server.test.ts`), `main.ts` starts
+  it. Node runs the TypeScript directly (erasable syntax, no dependencies),
+  importing the rules from `src/lib/records.ts`. It keeps no state in
+  memory: every batch reads the file inside the write lock and writes it
+  atomically (temp file, fsync, rename, fsync of the directory) before
+  answering. It never creates the data file. `vite.config.ts` mounts the same
+  handler for `npm run dev`.
 - The optional Withings service lives in `withings/` (compose profile
   `withings`): `withings.ts` holds the API calls and the conversion as
   testable functions, `server.ts` the OAuth pages and the 15-minute sync.

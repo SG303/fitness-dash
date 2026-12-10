@@ -3,11 +3,14 @@ services:
     build: .
     image: fitness-dash:local
     restart: unless-stopped
+    # For local tests only: this port reaches an unauthenticated write
+    # endpoint (/api/records). Never publish it on a host without a firewall;
+    # in production, put the app behind a proxy that admits only your tailnet.
     ports:
       - "${PORT:-8090}:80"
     volumes:
-      # The directory, not the file: Hermes replaces the file on every save,
-      # and a single-file mount would keep showing the old version.
+      # The directory, not the file: the log service replaces the file on
+      # every save, and a single-file mount would keep showing the old version.
       - "${DATA_DIR:?Set DATA_DIR in .env}:/srv/data:ro"
       # gewichtsdaten.json of the optional Withings service; empty without it.
       - weight-data:/srv/weight:ro
@@ -15,6 +18,23 @@ services:
     tmpfs:
       - /config
       - /data
+    networks: [default, backend]
+
+  # The only writer of trainingsdaten.json; reachable only from Caddy.
+  log:
+    build:
+      context: .
+      dockerfile: log/Dockerfile
+    image: fitness-dash-log:local
+    restart: unless-stopped
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in .env}
+      DATA_DIR: /data
+    volumes:
+      # Must be writable by uid 1000; the service never creates the file.
+      - "${DATA_DIR:?Set DATA_DIR in .env}:/data"
+    read_only: true
+    networks: [backend]
 
   # Optional: start with `docker compose --profile withings up -d --build`.
   withings:
@@ -32,6 +52,10 @@ services:
       - withings-state:/state
       - weight-data:/out
     read_only: true
+
+networks:
+  backend:
+    internal: true
 
 volumes:
   # Tokens of the connected Withings account.
