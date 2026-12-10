@@ -10,7 +10,8 @@ up to date and shows:
 - the duration of each workout, if Hermes knows it,
 - workouts this month, weeks in a row with two workouts, volume this week, and
   the average duration of the last eight workouts with a known duration,
-- the next workout (A/B alternate) with the last weights and notes per exercise,
+- the next workout (the plans rotate in alphabetical order: A, B, C, A …) with
+  the last weights and notes per exercise,
 - volume per week (weight × reps of all sets) for the last 12 weeks,
 - progress per exercise: heaviest weight per workout (longest hold for timed
   exercises), new records, a hint when an exercise has not improved for four
@@ -120,6 +121,16 @@ The app reads `schema_version` 1 of `trainingsdaten.json`:
   (null when the start or end was not reported; such workouts are left out of
   the average).
 - `exercise_comments{}`: the current note per exercise.
+- `plans{}` (optional): per plan key (`A` … `Z`) the ordered `exercises[]`
+  with `exercise_id`, display `name` (null keeps the default name),
+  `measurement` (`reps_weight`, `reps` or `duration`) and default `sets`,
+  plus `removed` and `updated_at`. Without it, each plan is the latest
+  workout of that plan.
+- `revision` (optional): counts the writes to the file.
+
+A correction is a new entry with `corrects_entry_id` set to the entry it
+replaces; an entry of type `retracted` removes it. Sessions with status
+`in_progress` or `retracted` do not count as workouts.
 
 Entries without a `workout_date` are ignored. Weights are used as reported.
 

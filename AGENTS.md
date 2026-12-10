@@ -36,14 +36,25 @@ versioned GitHub releases without build artifacts.
 
 - All data logic lives in `src/lib/model.ts` as pure functions with tests in
   `src/lib/model.test.ts`. Components in `src/components/` only render.
+- Records (the changes the app logs: entries, sessions, comments, plans), their
+  validation and how they are applied to the raw file live in
+  `src/lib/records.ts`, tested in `src/lib/records.test.ts`. The browser, the
+  log service and the dev server share this module, so it uses only erasable
+  TypeScript syntax and has no runtime imports. Its limits (`MAX_BATCH_*`,
+  field lengths) are constants at its top.
 - Dates are `YYYY-MM-DD` strings; arithmetic uses UTC day numbers
   (`src/lib/dates.ts`). "Today" comes from the `timezone` field of the data.
 - Hermes owns `trainingsdaten.json`; the dashboard never writes it. Its rules
   live in `README.md` next to the data file (corrections, comments, skips).
   A correction is a new entry with `corrects_entry_id` set to the entry it
-  replaces; the dashboard drops the replaced entry.
+  replaces; the dashboard drops the replaced entry, and an entry of type
+  `retracted` removes it. Sessions `in_progress` or `retracted` do not count.
+- Plans (`plans` in the file, keys `A` … `Z`) rotate in alphabetical key
+  order. While the file has no `plans`, they are derived from the latest
+  workout of each plan. Plan display names take precedence over
+  `EXERCISE_NAMES`.
 - Rules with tuning knobs are constants at the top of `model.ts`
-  (`PLAN_ROTATION`, `WEEKLY_TARGET`, `STALL_SESSIONS`, `VOLUME_WEEKS`,
+  (`WEEKLY_TARGET`, `STALL_SESSIONS`, `VOLUME_WEEKS`,
   `DURATION_WORKOUTS`, `MUSCLE_PERIODS`, `SECONDARY_WEIGHT`, `LOAD_STEPS`,
   `WEIGHT_PERIODS`, `WEIGHT_DEFAULT_PERIOD`, `WEIGHT_TEASER_WEEKS`,
   `TREND_HALF_LIFE`, `TREND_GAP_DAYS`).

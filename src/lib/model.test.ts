@@ -16,7 +16,7 @@ import {
   weightPeriod,
   type MuscleId,
 } from './model';
-import type { RawData, RawEntry, RawMeasurement, RawSet } from './types';
+import type { RawData, RawEntry, RawMeasurement, RawPlan, RawSet } from './types';
 
 const sets = (n: number, reps: number, weight_kg?: number): RawSet[] =>
   Array.from({ length: n }, (_, i) => ({ set_number: i + 1, reps, weight_kg }));
@@ -36,6 +36,10 @@ function entry(date: string, plan: string, exercise_id: string, s: RawSet[], ext
     sets: s,
     ...extra,
   };
+}
+
+function plan(...ids: string[]): RawPlan {
+  return { exercises: ids.map((id) => ({ exercise_id: id, name: null, measurement: 'reps_weight', sets: 3 })), removed: false };
 }
 
 function data(entries: RawEntry[], comments: Record<string, string> = {}): RawData {
@@ -287,17 +291,116 @@ describe('buildModel', () => {
   });
 
   it('lists open comments while the next plan has no workout yet', () => {
-    const m = buildModel(
-      data([entry('2026-11-11', 'A', 'press', sets(3, 12, 25))], {
-        press: 'Nächstes Mal 27 kg',
-        butterfly_reverse: 'Nächstes Mal 26 kg probieren.',
-      }),
-      '2026-11-11',
-    );
+    const d = data([entry('2026-11-11', 'A', 'press', sets(3, 12, 25))], {
+      press: 'Nächstes Mal 27 kg',
+      butterfly_reverse: 'Nächstes Mal 26 kg probieren.',
+    });
+    d.plans = { A: plan('press'), B: plan() };
+    const m = buildModel(d, '2026-11-11');
     expect(m.next).toMatchObject({ plan: 'B', basedOn: null, items: [] });
     expect(m.next?.openComments).toEqual([
       { id: 'butterfly_reverse', name: 'Butterfly reverse', text: 'Nächstes Mal 26 kg probieren.' },
     ]);
+  });
+});
+
+describe('plans and sessions', () => {
+  it('leaves out workouts in progress or retracted', () => {
+    const d = data([
+      entry('2026-11-02', 'A', 'press', sets(3, 12, 25)),
+      entry('2026-11-05', 'B', 'row', sets(3, 12, 30)),
+      entry('2026-11-08', 'A', 'press', sets(3, 12, 27)),
+    ]);
+    d.sessions['gym-B-2026-11-05'].status = 'retracted';
+    d.sessions['gym-A-2026-11-08'].status = 'in_progress';
+    d.plans = { A: plan('press'), B: plan('row') };
+    const m = buildModel(d, '2026-11-11');
+    expect(m.workouts.map((w) => w.date)).toEqual(['2026-11-02']);
+    expect(m.exercises.map((e) => e.id)).toEqual(['press']);
+    // The rotation follows the last counted workout.
+    expect(m.next?.plan).toBe('B');
+  });
+
+  it('drops an entry whose correction chain ends in a retraction', () => {
+    const wrong = entry('2026-11-02', 'A', 'press', sets(3, 12, 25));
+    const fixed = entry('2026-11-02', 'A', 'press', sets(3, 12, 26), { corrects_entry_id: wrong.entry_id });
+    const gone = entry('2026-11-02', 'A', 'press', [], { corrects_entry_id: fixed.entry_id, entry_type: 'retracted' });
+    const kept = entry('2026-11-02', 'A', 'row', sets(3, 12, 30));
+    const m = buildModel(data([wrong, fixed, gone, kept]), '2026-11-11');
+    expect(m.workouts[0].entries).toEqual([kept]);
+  });
+
+  it('rotates the stored plans alphabetically and skips removed ones', () => {
+    const d = data([entry('2026-11-02', 'B', 'row', sets(3, 12, 30))]);
+    d.plans = { C: plan('curl'), A: plan('press'), B: plan('row'), D: { ...plan('x'), removed: true } };
+    let m = buildModel(d, '2026-11-11');
+    expect(m.rotation).toEqual(['A', 'B', 'C']);
+    expect(m.next?.plan).toBe('C');
+    d.sessions['gym-B-2026-11-02'].plan = 'C';
+    d.performance_entries[0].plan = 'C';
+    m = buildModel(d, '2026-11-11');
+    expect(m.next?.plan).toBe('A');
+    // A plan that was removed after its workout hands over to the next key.
+    d.sessions['gym-B-2026-11-02'].plan = 'D';
+    m = buildModel(d, '2026-11-11');
+    expect(m.next?.plan).toBe('A');
+  });
+
+  it('takes the exercises of the next workout from the plan, with values from the history', () => {
+    const d = data([
+      entry('2026-11-02', 'A', 'press', sets(3, 12, 25), { plan_position: 1 }),
+      entry('2026-11-02', 'A', 'hang', [], { plan_position: 2, entry_type: 'reported_skip' }),
+      entry('2026-11-05', 'B', 'row', sets(3, 12, 30)),
+    ]);
+    d.plans = { A: plan('new_move', 'press', 'hang'), B: plan('row') };
+    const m = buildModel(d, '2026-11-11');
+    expect(m.next?.items.map((i) => [i.id, i.exercise?.latest.value ?? null, i.skippedLastTime])).toEqual([
+      ['new_move', null, false],
+      ['press', 25, false],
+      ['hang', null, true],
+    ]);
+  });
+
+  it('starts with the first plan when the file has plans but no workout yet', () => {
+    const d = data([]);
+    d.plans = { B: plan('row'), A: plan('press') };
+    expect(buildModel(d, '2026-11-11').next).toMatchObject({ plan: 'A', basedOn: null });
+  });
+
+  it('prefers names from the plans over EXERCISE_NAMES', () => {
+    const d = data([entry('2026-11-02', 'A', 'rotary_torso_matrix', sets(2, 15, 45), { exercise_name: 'Rotary Torso (Matrix)' })]);
+    d.plans = { A: { exercises: [{ exercise_id: 'rotary_torso_matrix', name: 'Rumpfdrehen', measurement: 'reps_weight', sets: 2 }], removed: false } };
+    const m = buildModel(d, '2026-11-11');
+    expect(m.exercises[0].name).toBe('Rumpfdrehen');
+    expect(m.next?.items[0].name).toBe('Rumpfdrehen');
+  });
+
+  it('derives the plans from the history while the file has none', () => {
+    const m = buildModel(
+      data([
+        entry('2026-11-02', 'A', 'press', sets(3, 12, 25), { plan_position: 2 }),
+        entry('2026-11-02', 'A', 'hang', [{ set_number: 1, duration_seconds: 30 }], { plan_position: 1 }),
+        entry('2026-11-05', 'B', 'row', sets(4, 12), { plan_position: 1 }),
+      ]),
+      '2026-11-11',
+    );
+    expect(m.plans).toEqual({
+      A: {
+        exercises: [
+          { exercise_id: 'hang', name: null, measurement: 'duration', sets: 1 },
+          { exercise_id: 'press', name: null, measurement: 'reps_weight', sets: 3 },
+        ],
+        removed: false,
+      },
+      B: { exercises: [{ exercise_id: 'row', name: null, measurement: 'reps', sets: 4 }], removed: false },
+    });
+    expect(m.next?.plan).toBe('A');
+  });
+
+  it('accepts the new optional fields', () => {
+    const d = parseData({ ...data([]), plans: { A: plan('press') }, revision: 7 });
+    expect(d.revision).toBe(7);
+    expect(Object.keys(d.plans ?? {})).toEqual(['A']);
   });
 });
 
