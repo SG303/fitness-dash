@@ -501,7 +501,11 @@ function applyPlan(file: File, r: PlanRecord): RecordResult {
   const logged = new Set(file.performance_entries.map((e) => e.exercise_id));
   for (const exercise of r.exercises) {
     if (!logged.has(exercise.exercise_id) && !isExerciseId(exercise.exercise_id)) return rejected('invalid exercise_id');
-    const before = Object.values(plans).flatMap((p) => p.exercises).find((x) => x.exercise_id === exercise.exercise_id);
+    // Only plans the app saved fix a measurement; derived ones (no updated_at) guess it from the history.
+    const before = Object.values(file.plans ?? {})
+      .filter((p) => p.updated_at)
+      .flatMap((p) => p.exercises)
+      .find((x) => x.exercise_id === exercise.exercise_id);
     if (before && before.measurement !== exercise.measurement) return rejected('measurement of an exercise cannot change');
   }
   plans[r.plan] = { ...existing, ...fields };

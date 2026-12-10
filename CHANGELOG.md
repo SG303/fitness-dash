@@ -8,6 +8,20 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Log workouts in the app: "Training starten" on the start page opens the
+  workout page (`#training`) with the values from last time; "Erledigt",
+  "Auslassen", changes for all sets or per set, extra exercises for one
+  workout, "Training beenden", and a prompt for workouts left open for hours.
+- Logging works offline: every step is stored on the phone and sent when the
+  connection is back; the start page shows unsent records, refused records,
+  a server that lost data ("Server zurückgesetzt", with recovery) and storage
+  the browser may clear.
+- Correct past workouts in the day view: change an exercise, set start and
+  end, or retract a workout.
+- Plan editor (`#plaene`): exercises, order, names, set counts and plans.
+- Export and import of everything on the phone, at the bottom of the start
+  page next to the colour scheme switch.
+
 - Log service (`log/`, a second container): the only writer of
   `trainingsdaten.json`. It takes records from the app on `/api/records`,
   writes them atomically and counts a `revision` up on every write;
@@ -16,6 +30,9 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The service worker caches the complete app per release before it takes
+  over, so an update cut off halfway never leaves a broken offline app.
+- The colour scheme switch moved to the bottom of the start page.
 - The next workout follows the plans in the data file (`plans`) in
   alphabetical order (A → B → C → A) instead of a fixed A/B rotation; without
   stored plans each plan is its latest workout, as before.

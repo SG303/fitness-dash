@@ -166,11 +166,11 @@ describe('log service', () => {
 
   it('stores no derived plans for a rejected plan record, and keeps extra plan fields', async () => {
     await start();
-    // Valid in form, but changes the measurement of an exercise the history has with weights.
+    // Valid in form, but its new exercise_id is unsafe: rejected after the plans were derived.
     const badPlan = {
       type: 'plan',
       plan: 'A',
-      exercises: [{ exercise_id: 'incline_chest_press', name: null, measurement: 'reps', sets: 3 }],
+      exercises: [{ exercise_id: 'constructor', name: null, measurement: 'reps', sets: 3 }],
       removed: false,
       updated_at: '2026-12-01T18:00:00.000Z',
     };

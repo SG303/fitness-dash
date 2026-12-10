@@ -1,8 +1,19 @@
 <script lang="ts">
   import { formatLongDate, formatMinutes, formatValue, formatWhole } from '../lib/format';
   import { exerciseName, type Model } from '../lib/model';
+  import type { RawData } from '../lib/types';
+  import WorkoutEdit from './WorkoutEdit.svelte';
 
-  let { model, date, onpick }: { model: Model; date: string; onpick: (date: string) => void } = $props();
+  let {
+    model,
+    data,
+    canEdit = false,
+    date,
+    onpick,
+  }: { model: Model; data: RawData; canEdit?: boolean; date: string; onpick: (date: string) => void } = $props();
+
+  /** The workout whose corrections are open. */
+  let editing = $state<string | null>(null);
 
   const dates = $derived([...model.workoutsByDate.keys()]);
   const index = $derived(dates.indexOf(date));
@@ -57,6 +68,14 @@
         {#if workout.duration !== null}<span>Dauer {formatMinutes(workout.duration)} min</span>{/if}
         {#if workout.volume > 0}<span class="volume">Volumen {formatWhole(workout.volume)} kg</span>{/if}
       </p>
+    {/if}
+    {#if canEdit}
+      {#if editing === workout.id}
+        <WorkoutEdit {workout} {data} {model} />
+        <button type="button" class="edit-toggle" onclick={() => (editing = null)}>Fertig</button>
+      {:else}
+        <button type="button" class="edit-toggle" onclick={() => (editing = workout.id)}>Bearbeiten</button>
+      {/if}
     {/if}
   {/each}
 </div>
@@ -173,5 +192,19 @@
 
   .volume {
     margin-left: auto;
+  }
+
+  .edit-toggle {
+    min-height: 2.5rem;
+    margin-top: 0.5rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink-2);
+    font-size: var(--step--1);
+    text-decoration: underline;
+    text-decoration-color: var(--rule);
+    text-underline-offset: 3px;
+    cursor: pointer;
   }
 </style>

@@ -1,20 +1,18 @@
 // Keeps the app shell (page, scripts, styles, fonts, icons) available offline.
-// Training data and the log service (/api/) are not handled here: the app keeps
-// the last good file itself, and answers of the log service must never come from a cache.
-// Neither are the pages of the optional Withings service.
-const CACHE = 'fitness-dash-v3';
-const NETWORK_TIMEOUT_MS = 4000;
+// The build replaces VERSION and PRECACHE (see vite.config.ts), so every release
+// installs a new worker with its own cache. Training data, the log service and
+// the Withings service are never handled here: /data/, /api/ and /withings/
+// always go to the network.
+const VERSION = 'dev';
+const PRECACHE = ['/'];
+const CACHE = `fitness-dash-${VERSION}`;
 
-// Cache the page and the files it links, so the app also starts offline after the first visit.
+// The whole shell goes into a new cache; if one file fails, the install fails and the old worker stays.
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE);
-      const response = await fetch('/', { cache: 'no-cache' });
-      const html = await response.clone().text();
-      await cache.put('/', response);
-      const linked = [...html.matchAll(/(?:href|src)="(\/[^"]+)"/g)].map((m) => m[1]);
-      await cache.addAll([...new Set(linked)]);
+      await cache.addAll(PRECACHE.map((url) => new Request(url, { cache: 'reload' })));
       await self.skipWaiting();
     })(),
   );
@@ -29,35 +27,11 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Pages and files come from this release's cache, which only `install` writes; the network fills gaps.
 async function fromCache(request) {
   const cache = await caches.open(CACHE);
-  return (await cache.match(request)) ?? (request.mode === 'navigate' ? cache.match('/') : undefined);
-}
-
-// Network first, so updates show up right away; the cache answers when the server is out of reach.
-async function networkFirst(request) {
-  const cache = await caches.open(CACHE);
-  try {
-    const response = await fetch(request, { signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS) });
-    if (response.ok) {
-      await cache.put(request.mode === 'navigate' ? '/' : request, response.clone());
-      return response;
-    }
-    return (await fromCache(request)) ?? response;
-  } catch (error) {
-    const cached = await fromCache(request);
-    if (cached) return cached;
-    throw error;
-  }
-}
-
-// Files under /assets/ carry a content hash in their name and never change.
-async function cacheFirst(request) {
-  const cached = await caches.match(request);
-  if (cached) return cached;
-  const response = await fetch(request);
-  if (response.ok) (await caches.open(CACHE)).put(request, response.clone());
-  return response;
+  const cached = await cache.match(request.mode === 'navigate' ? '/' : request, { ignoreSearch: request.mode === 'navigate' });
+  return cached ?? fetch(request);
 }
 
 self.addEventListener('fetch', (event) => {
@@ -72,5 +46,5 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/withings')
   )
     return;
-  event.respondWith(url.pathname.startsWith('/assets/') ? cacheFirst(request) : networkFirst(request));
+  event.respondWith(fromCache(request));
 });
