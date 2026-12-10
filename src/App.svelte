@@ -295,7 +295,7 @@
     <WeightPage {weight} workoutDates={model ? model.workouts.map((w) => w.date) : null} />
   {:else if page === 'training' && device.draft && data && model}
     <TrainingPage draft={device.draft} {data} {model} onclose={goHome} />
-  {:else if page === 'plans' && data && model}
+  {:else if page === 'plans' && canLog && data && model}
     <PlanEditor {data} {model} />
   {:else if model && data}
     {#if error}

@@ -32,12 +32,14 @@ export function containsAll(confirmed: FileLike, candidate: FileLike): boolean {
 
 /**
  * One rule for GET and POST answers: a server file replaces the confirmed one
- * only if its revision is higher and it lost nothing. With one writer device
- * and append-only entries, every legitimate newer file passes.
+ * only if its revision is not lower and it lost nothing. With one writer device
+ * and append-only entries, every legitimate file passes; an equal revision
+ * happens when a batch changed nothing, or after a restore from this phone's
+ * own export, which holds everything the phone had.
  */
 export function canReplace(confirmed: FileLike | null, candidate: FileLike): boolean {
   if (!confirmed) return true;
-  return revisionOf(candidate) > revisionOf(confirmed) && containsAll(confirmed, candidate);
+  return revisionOf(candidate) >= revisionOf(confirmed) && containsAll(confirmed, candidate);
 }
 
 /** Whether a fetched file shows that the server lost data (restored from a backup). */

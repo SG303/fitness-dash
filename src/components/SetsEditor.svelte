@@ -87,7 +87,7 @@
             inputmode={f.key === 'weight_kg' ? 'decimal' : 'numeric'}
             placeholder={common(f.key) === null && sets.some((s) => s[f.key] !== null) ? 'versch.' : ''}
             value={common(f.key) ?? ''}
-            onchange={(e) => setAll(f.key, parse(e.currentTarget.value, f.key))}
+            oninput={(e) => setAll(f.key, parse(e.currentTarget.value, f.key))}
           />
           <span class="unit">{f.unit}</span>
           <button type="button" onclick={() => step(f.key, f.step)} aria-label="{f.name} mehr">+</button>
@@ -106,7 +106,7 @@
                 class="figure"
                 inputmode={f.key === 'weight_kg' ? 'decimal' : 'numeric'}
                 value={s[f.key] ?? ''}
-                onchange={(e) => setOne(i, f.key, parse(e.currentTarget.value, f.key))}
+                oninput={(e) => setOne(i, f.key, parse(e.currentTarget.value, f.key))}
               />
               <span class="unit">{f.unit}</span>
             </label>

@@ -6,7 +6,7 @@
 import { applyRecords, revisionOf, type LogRecord } from './records';
 import { commit, loadState, type Change, type OutboxItem, type StoredRejected } from './store';
 import { canReplace, firstBatch, looksRestored, recoveryRecords } from './sync';
-import { buildExport, readBackup, type Draft } from './training';
+import { buildExport, readBackup, type Draft, type RejectedItem } from './training';
 import type { RawData } from './types';
 
 const DATA_URL = '/data/trainingsdaten.json';
@@ -211,8 +211,8 @@ export async function sync(): Promise<void> {
         if (canReplace(parsed(device.confirmed), answer.file)) {
           await save({ acknowledge, reject, set: { confirmed: JSON.stringify(answer.file) } });
         } else {
-          // The server lost data: keep the confirmed file, drop only what it acknowledged.
-          await save({ acknowledge, set: { restored: true } });
+          // The server lost data: keep the confirmed file and every unsent record; the recovery sends them again.
+          await save({ set: { restored: true } });
         }
       }
     });
@@ -240,6 +240,7 @@ export async function recover(): Promise<void> {
       const confirmed = parsed(device.confirmed);
       if (!confirmed) return;
       let pending = recoveryRecords(confirmed, server).map((record, id) => ({ id, record }));
+      const refused: RejectedItem[] = [];
       while (pending.length > 0) {
         const batch = firstBatch(pending);
         const answer = await post(
@@ -247,10 +248,15 @@ export async function recover(): Promise<void> {
           true,
         );
         if (answer.status !== 'ok') throw new Error('recovery refused');
+        answer.results.forEach((r, i) => r.status === 'rejected' && refused.push({ record: batch[i].record, reason: r.reason ?? 'abgelehnt' }));
         server = answer.file;
         pending = pending.slice(batch.length);
       }
-      if (canReplace(confirmed, server)) await save({ set: { confirmed: JSON.stringify(server), restored: null } });
+      // Refused records stay visible in the rejected list; the warning ends once the server holds every session and entry.
+      await save({
+        addRejected: refused,
+        ...(canReplace(confirmed, server) && { set: { confirmed: JSON.stringify(server), restored: null } }),
+      });
     });
     device.sendError = null;
   } catch {
