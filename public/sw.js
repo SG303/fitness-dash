@@ -1,7 +1,8 @@
 // Keeps the app shell (page, scripts, styles, fonts, icons) available offline.
-// Training data is not handled here: the app keeps the last good file itself.
+// Training data and the log service (/api/) are not handled here: the app keeps
+// the last good file itself, and answers of the log service must never come from a cache.
 // Neither are the pages of the optional Withings service.
-const CACHE = 'fitness-dash-v2';
+const CACHE = 'fitness-dash-v3';
 const NETWORK_TIMEOUT_MS = 4000;
 
 // Cache the page and the files it links, so the app also starts offline after the first visit.
@@ -67,6 +68,7 @@ self.addEventListener('fetch', (event) => {
     request.method !== 'GET' ||
     url.origin !== self.location.origin ||
     url.pathname.startsWith('/data/') ||
+    url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/withings')
   )
     return;

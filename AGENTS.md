@@ -1,8 +1,8 @@
 # fitness-dash
 
 Personal, mobile-first dashboard for a gym log: a static Svelte app served by
-Caddy in a container, reading `trainingsdaten.json` written by a Hermes agent
-on the same host. Public repository.
+Caddy in a container, reading `trainingsdaten.json`, whose only writer is the
+log service in `log/` (it replaces the Hermes agent that wrote the history). Public repository.
 
 Follows the SG303 baseline v2 (`sgstack/global/AGENTS.md`,
 `sgstack/baseline/tools.md`). If you cannot read those: work on a branch,
@@ -14,9 +14,10 @@ personal data; English for everything in the repo; talk to me in German.
 - Setup: `npm ci`
 - Test: `npm test`
 - Lint and types: `npm run lint && npm run typecheck`
-- Run locally: `npm run dev` (binds 0.0.0.0, port 5173, sample data;
-  `DATA_DIR=<dir>` for real data)
-- Run as a service: `docker compose up -d --build` (port from `.env`, default 8090)
+- Run locally: `npm run dev` (binds 0.0.0.0, port 5173, temp copy of the
+  sample data; `DATA_DIR=<dir>` copies real data instead)
+- Run as a service: `docker compose up -d --build` (port and `APP_ORIGIN` from
+  `.env`, default port 8090)
 - With the Withings sync: `docker compose --profile withings up -d --build`
 
 ## Release
@@ -44,8 +45,9 @@ versioned GitHub releases without build artifacts.
   field lengths) are constants at its top.
 - Dates are `YYYY-MM-DD` strings; arithmetic uses UTC day numbers
   (`src/lib/dates.ts`). "Today" comes from the `timezone` field of the data.
-- Hermes owns `trainingsdaten.json`; the dashboard never writes it. Its rules
-  live in `README.md` next to the data file (corrections, comments, skips).
+- The log service owns `trainingsdaten.json`; the browser never writes it
+  directly, only through records. Hermes-only fields in the file (such as
+  `performance_entry_ids`) are kept untouched.
   A correction is a new entry with `corrects_entry_id` set to the entry it
   replaces; the dashboard drops the replaced entry, and an entry of type
   `retracted` removes it. Sessions `in_progress` or `retracted` do not count.
@@ -76,9 +78,17 @@ versioned GitHub releases without build artifacts.
   react-native-body-highlighter (MIT); keep its licence header. The step
   colours `--load-1` … `--load-5` and the figure colours `--fig-*` in
   `app.css` were checked for clear steps against the body in both themes.
-- Mount the data directory, not the file: Hermes replaces the file, and a
+- Mount the data directory, not the file: the log service replaces the file, and a
   single-file bind mount would keep the old inode. `Caddyfile` exposes only
   `/data/trainingsdaten.json`; the directory also holds private photos.
+- The log service lives in `log/`: `server.ts` holds the HTTP handler and the
+  file I/O (tested against temp files in `server.test.ts`), `main.ts` starts
+  it. Node runs the TypeScript directly (erasable syntax, no dependencies),
+  importing the rules from `src/lib/records.ts`. It keeps no state in
+  memory: every batch reads the file inside the write lock and writes it
+  atomically (temp file, fsync, rename, fsync of the directory) before
+  answering. It never creates the data file. `vite.config.ts` mounts the same
+  handler for `npm run dev`.
 - The optional Withings service lives in `withings/` (compose profile
   `withings`): `withings.ts` holds the API calls and the conversion as
   testable functions, `server.ts` the OAuth pages and the 15-minute sync.
