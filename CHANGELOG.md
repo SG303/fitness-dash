@@ -21,7 +21,8 @@ project uses [Semantic Versioning](https://semver.org/).
 - Plan editor (`#plaene`): exercises, order, names, set counts and plans.
 - Export and import of everything on the phone, at the bottom of the start
   page next to the colour scheme switch.
-
+- Releases publish the web, log and Withings images on GHCR
+  (`ghcr.io/sg303/fitness-dash`, `-log`, `-withings`) with the version as tag.
 - Log service (`log/`, a second container): the only writer of
   `trainingsdaten.json`. It takes records from the app on `/api/records`,
   writes them atomically and counts a `revision` up on every write;
