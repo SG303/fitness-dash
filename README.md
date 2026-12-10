@@ -27,9 +27,10 @@ came from a Hermes agent and is taken over unchanged), and shows:
   whole history. The start page shows the current trend and its change over
   four weeks.
 
-The dashboard only reads. All numbers are computed in the browser from the
-JSON file; there is no database and no backend code. The only exception is the
-optional Withings service below, which fetches body weight.
+All numbers are computed in the browser from the JSON file; there is no
+database. Two small services run next to the app: the log service, the only
+writer of the training file, and the optional Withings service below, which
+fetches body weight.
 
 > [!NOTE]
 > Personal project, built with AI coding agents under my supervision. Review the code carefully before you use it.

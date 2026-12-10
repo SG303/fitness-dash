@@ -296,6 +296,7 @@ export function checkFile(value: unknown): string | null {
   for (const e of value.performance_entries) {
     if (!isObject(e) || typeof e.entry_id !== 'string' || typeof e.exercise_id !== 'string') return 'invalid performance entry';
     if (e.corrects_entry_id != null && typeof e.corrects_entry_id !== 'string') return 'invalid corrects_entry_id';
+    if (!Array.isArray(e.sets) || !e.sets.every(isObject)) return `invalid sets in entry ${e.entry_id}`;
   }
   for (const c of Object.values(isObject(value.exercise_comments) ? value.exercise_comments : {})) {
     if (!isObject(c)) return 'invalid exercise comment';

@@ -40,8 +40,8 @@ server.listen(PORT, () => console.log(`Listening on ${PORT}, accepting records f
 
 // Stop taking requests, let running ones (and their writes) finish, then exit.
 process.on('SIGTERM', () => {
-  server.close();
+  const closed = new Promise<void>((resolve) => server.close(() => resolve()));
   server.closeIdleConnections();
-  // A request whose client went away still finishes its write.
-  void handler.drain().then(() => process.exit(0));
+  // Running requests finish their write and their answer, also when the client went away.
+  void Promise.all([closed, handler.drain()]).then(() => process.exit(0));
 });

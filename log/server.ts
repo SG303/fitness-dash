@@ -162,13 +162,13 @@ export function createHandler(options: Options) {
       const revision = revisionOf(data);
       // A file older than what the client already confirmed: the server was restored from a backup.
       if (!batch.recovery && revision < batch.base_revision) return { status: 409, body: { error: 'server restored', revision } };
-      const next = (batch.recovery ? Math.max(revision, batch.base_revision) : revision) + 1;
-      if (next > Number.MAX_SAFE_INTEGER) throw new HttpError(400, 'revision too large');
       const { file, results, changed } = applyRecords(data, batch.records);
       if (!changed && !batch.recovery) {
         await flush(options.file);
         return { status: 200, body: { results, revision, file: data } };
       }
+      const next = (batch.recovery ? Math.max(revision, batch.base_revision) : revision) + 1;
+      if (next > Number.MAX_SAFE_INTEGER) throw new HttpError(400, 'revision too large');
       file.revision = next;
       file.updated_at = now().toISOString();
       await write(options.file, `${JSON.stringify(file, null, 2)}\n`);

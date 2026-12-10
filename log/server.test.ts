@@ -141,6 +141,8 @@ describe('log service', () => {
     await start();
     expect((await post({ base_revision: 0, records: [session()] })).status).toBe(200);
     expect((await fetch(`${base}/api/health`)).status).toBe(200);
+    // A retry that writes nothing still answers duplicate.
+    expect((await (await post({ base_revision: 0, records: [session()] })).json()).results).toEqual([{ status: 'duplicate' }]);
     // One more write would overflow: refused without touching the file.
     expect((await post({ base_revision: 0, records: [entry()] })).status).toBe(400);
     expect((await onDisk()).revision).toBe(Number.MAX_SAFE_INTEGER);
@@ -156,16 +158,28 @@ describe('log service', () => {
     await start();
     expect((await fetch(`${base}/api/health`)).status).toBe(503);
     expect((await post({ base_revision: 0, records: [session()] })).status).toBe(503);
+    const { sets: _sets, ...noSets } = disk.performance_entries[0];
+    void _sets;
+    await writeFile(file, JSON.stringify({ ...disk, performance_entries: [noSets] }));
+    expect((await fetch(`${base}/api/health`)).status).toBe(503);
   });
 
   it('stores no derived plans for a rejected plan record, and keeps extra plan fields', async () => {
     await start();
-    const badPlan = { type: 'plan', plan: 'A', exercises: [{ exercise_id: 'x', name: null, measurement: 'reps', sets: 3 }], removed: false, updated_at: 'nope' };
-    await post({ base_revision: 0, records: [badPlan, session()] });
+    // Valid in form, but changes the measurement of an exercise the history has with weights.
+    const badPlan = {
+      type: 'plan',
+      plan: 'A',
+      exercises: [{ exercise_id: 'incline_chest_press', name: null, measurement: 'reps', sets: 3 }],
+      removed: false,
+      updated_at: '2026-12-01T18:00:00.000Z',
+    };
+    const res = await (await post({ base_revision: 0, records: [badPlan, session()] })).json();
+    expect(res.results.map((r: { status: string }) => r.status)).toEqual(['rejected', 'accepted']);
     expect(await onDisk()).not.toHaveProperty('plans');
     const disk = await onDisk();
     await writeFile(file, JSON.stringify({ ...disk, plans: { A: { exercises: [], removed: false, note: 'keep' } } }));
-    const plan = { ...badPlan, updated_at: '2026-12-01T19:00:00.000Z' };
+    const plan = { ...badPlan, exercises: [{ exercise_id: 'x', name: null, measurement: 'reps', sets: 3 }], updated_at: '2026-12-01T19:00:00.000Z' };
     expect((await (await post({ base_revision: 1, records: [plan] })).json()).results).toEqual([{ status: 'accepted' }]);
     expect((await onDisk()).plans.A).toMatchObject({ note: 'keep', removed: false });
   });
