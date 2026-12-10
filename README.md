@@ -114,6 +114,13 @@ curl -sv -H 'Host: anything.example.com' http://<host-ip>/              # arbitr
 Residual risk: other containers on the proxy network can reach Caddy
 directly. The log service's Origin check stops browsers, not such clients.
 
+### Images
+
+Each release publishes the images `ghcr.io/sg303/fitness-dash` (web),
+`ghcr.io/sg303/fitness-dash-log` and `ghcr.io/sg303/fitness-dash-withings`
+with the version as tag (for example `1.0.0`), for linux/amd64. Web and log
+service belong together: update them to the same version.
+
 ### Install as an app
 
 Browsers install web apps only over HTTPS. Inside a tailnet, Tailscale Serve
