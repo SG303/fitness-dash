@@ -2,7 +2,7 @@
   import { record } from '../lib/device.svelte';
   import { nameOf as displayName, type Model } from '../lib/model';
   import { MAX_PLAN_EXERCISES, MAX_PLAN_SETS } from '../lib/records';
-  import { MEASUREMENT_NAMES, knownExercises, nextPlanKey, planRecord, slugFor } from '../lib/training';
+  import { MEASUREMENT_NAMES, knownExercises, nextPlanKey, planRecord, slugFor, storeDerivedPlans } from '../lib/training';
   import type { Measurement, RawData, RawPlanExercise } from '../lib/types';
 
   let { data, model }: { data: RawData; model: Model } = $props();
@@ -38,7 +38,8 @@
 
   async function send(key: string, exercises: RawPlanExercise[], removed: boolean, done: string) {
     try {
-      await record([planRecord(key, exercises, removed, model.plans[key]?.updated_at, new Date())]);
+      const now = new Date();
+      await record([...storeDerivedPlans(data, model.plans, now).filter((r) => r.plan !== key), planRecord(key, exercises, removed, model.plans[key]?.updated_at, now)]);
       const { [key]: _dropped, ...rest } = edits;
       void _dropped;
       edits = rest;

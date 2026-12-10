@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { timeIn, zonedIso } from './dates';
-import { applyRecords, type LogRecord } from './records';
+import { applyRecords, plansOf, type LogRecord } from './records';
 import { canReplace, containsAll, firstBatch, looksRestored, recoveryRecords } from './sync';
 import {
   addExtra,
@@ -18,6 +18,7 @@ import {
   setsComplete,
   slugFor,
   startWorkout,
+  storeDerivedPlans,
 } from './training';
 import type { RawData } from './types';
 
@@ -55,6 +56,15 @@ describe('logging a workout', () => {
     const end = endWorkout(corrected.draft, at('2026-12-01T17:00:00.000Z'), at('2026-12-01T17:00:00.000Z'));
     data = apply(data, [first.record, second.record, corrected.record, end]);
     expect(data.sessions[record.session_id]).toMatchObject({ status: 'completed', duration_seconds: 3600 });
+  });
+
+  it('stores the derived plans with a time before the first workout', () => {
+    const data = sample();
+    const records = storeDerivedPlans(data, plansOf(data), at('2026-12-01T16:00:00.000Z'));
+    expect(records.map((r) => r.plan)).toEqual(['A', 'B']);
+    const stored = apply(data, records);
+    expect(Object.values(stored.plans ?? {}).every((p) => p.updated_at)).toBe(true);
+    expect(storeDerivedPlans(stored, plansOf(stored), at('2026-12-01T16:00:00.000Z'))).toEqual([]);
   });
 
   it('adds an extra exercise without touching the plan', () => {

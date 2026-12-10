@@ -24,7 +24,7 @@ import {
   type PlanRecord,
   type SessionRecord,
 } from './records';
-import type { Measurement, RawData, RawEntry, RawPlanExercise, RawSession, RawSet } from './types';
+import type { Measurement, RawData, RawEntry, RawPlan, RawPlanExercise, RawSession, RawSet } from './types';
 
 /** An open workout older than this asks on the next open whether to end it. */
 export const STALE_WORKOUT_HOURS = 4;
@@ -318,6 +318,17 @@ export function planRecord(key: string, exercises: RawPlanExercise[], removed: b
     removed,
     updated_at: nextTimestamp(previous, now.getTime()),
   };
+}
+
+/**
+ * While the file has no stored plans, the derived ones follow the history (a
+ * workout's extra exercise would join its plan). Before the first workout or
+ * plan edit, these records store them as they are, with a time, so they stay
+ * fixed and a recovery can send them again.
+ */
+export function storeDerivedPlans(data: RawData, plans: Record<string, RawPlan>, now: Date): PlanRecord[] {
+  if (data.plans) return [];
+  return Object.entries(plans).map(([key, p]) => planRecord(key, p.exercises, p.removed, undefined, now));
 }
 
 /** A readable, unique exercise_id from a name: "Bankdrücken eng" → "bankdruecken_eng". */

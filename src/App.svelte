@@ -4,7 +4,7 @@
   import { HttpStatusError, checkHealth, device, exportText, init, record, refresh, sync, watch } from './lib/device.svelte';
   import { formatTimestamp, plural } from './lib/format';
   import { DataError, buildModel, buildWeight, nameOf, parseData, parseWeightData, type Model, type WeightModel } from './lib/model';
-  import { isStale, planRecord, startWorkout } from './lib/training';
+  import { isStale, startWorkout, storeDerivedPlans } from './lib/training';
   import type { RawData } from './lib/types';
   import Activity from './components/Activity.svelte';
   import Stats from './components/Stats.svelte';
@@ -210,8 +210,7 @@
     const now = new Date();
     const { draft, record: session } = startWorkout(data, model.next.plan, (id) => nameOf(current, id), now);
     // Plans derived from the history would follow this workout's deviations: store them before it starts.
-    const plans = data.plans ? [] : Object.entries(model.plans).map(([key, p]) => planRecord(key, p.exercises, p.removed, undefined, now));
-    record([...plans, session], draft)
+    record([...storeDerivedPlans(data, model.plans, now), session], draft)
       .then(() => {
         startFailed = null;
         open(TRAINING_HASH);

@@ -56,8 +56,9 @@ versioned GitHub releases without build artifacts.
   `retracted` removes it. Sessions `in_progress` or `retracted` do not count.
 - Plans (`plans` in the file, keys `A` … `Z`) rotate in alphabetical key
   order. While the file has no `plans`, they are derived from the latest
-  workout of each plan. Plan display names take precedence over
-  `EXERCISE_NAMES`.
+  workout of each plan; the first workout start or plan edit stores them
+  (`storeDerivedPlans`), so deviations never change a plan. Plan display
+  names take precedence over `EXERCISE_NAMES`.
 - Rules with tuning knobs are constants at the top of `model.ts`
   (`WEEKLY_TARGET`, `STALL_SESSIONS`, `VOLUME_WEEKS`,
   `DURATION_WORKOUTS`, `MUSCLE_PERIODS`, `SECONDARY_WEIGHT`, `LOAD_STEPS`,
