@@ -289,6 +289,20 @@ export function checkFile(value: unknown): string | null {
   if (value.schema_version !== 1) return `unknown schema_version ${String(value.schema_version)}`;
   if (!isObject(value.sessions)) return 'sessions missing';
   if (!Array.isArray(value.performance_entries)) return 'performance_entries missing';
+  // The rules read these fields; anything else in the file is kept as it is.
+  for (const [id, s] of Object.entries(value.sessions)) {
+    if (!isObject(s)) return `session ${id} is not an object`;
+  }
+  for (const e of value.performance_entries) {
+    if (!isObject(e) || typeof e.entry_id !== 'string' || typeof e.exercise_id !== 'string') return 'invalid performance entry';
+    if (e.corrects_entry_id != null && typeof e.corrects_entry_id !== 'string') return 'invalid corrects_entry_id';
+  }
+  for (const c of Object.values(isObject(value.exercise_comments) ? value.exercise_comments : {})) {
+    if (!isObject(c)) return 'invalid exercise comment';
+  }
+  for (const p of Object.values(isObject(value.plans) ? value.plans : {})) {
+    if (!isObject(p) || !Array.isArray(p.exercises) || !p.exercises.every(isObject)) return 'invalid plan';
+  }
   if (value.exercise_comments !== undefined && !isObject(value.exercise_comments)) return 'exercise_comments is not an object';
   if (value.plans !== undefined && !isObject(value.plans)) return 'plans is not an object';
   if (value.revision !== undefined && !isInt(value.revision, 0, Number.MAX_SAFE_INTEGER)) return 'invalid revision';
@@ -476,7 +490,7 @@ function applyComment(file: File, r: CommentRecord): RecordResult {
 
 function applyPlan(file: File, r: PlanRecord): RecordResult {
   // The first edited plan turns the derived plans into stored ones, so the others stay as they were.
-  const plans = (file.plans ??= derivePlans(file));
+  const plans = file.plans ?? derivePlans(file);
   const existing = own(plans, r.plan);
   const fields = { exercises: r.exercises, removed: r.removed, updated_at: r.updated_at };
   if (existing) {
@@ -489,7 +503,8 @@ function applyPlan(file: File, r: PlanRecord): RecordResult {
     const before = Object.values(plans).flatMap((p) => p.exercises).find((x) => x.exercise_id === exercise.exercise_id);
     if (before && before.measurement !== exercise.measurement) return rejected('measurement of an exercise cannot change');
   }
-  plans[r.plan] = fields;
+  plans[r.plan] = { ...existing, ...fields };
+  file.plans = plans;
   return accepted;
 }
 

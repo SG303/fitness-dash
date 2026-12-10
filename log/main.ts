@@ -5,10 +5,20 @@ import { createHandler, readData } from './server.ts';
 
 const PORT = 8080;
 const FILE = join(process.env.DATA_DIR ?? '/data', 'trainingsdaten.json');
-const ORIGIN = process.env.APP_ORIGIN?.trim();
+const ORIGIN = process.env.APP_ORIGIN?.trim() ?? '';
 
-if (!ORIGIN) {
-  console.error('Set APP_ORIGIN to the origin of the app, e.g. https://fitness.example.com.');
+/** Only a plain http(s) origin: scheme, host and optional port, nothing else. */
+function isOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.origin === value;
+  } catch {
+    return false;
+  }
+}
+
+if (!isOrigin(ORIGIN)) {
+  console.error('Set APP_ORIGIN to the origin of the app, e.g. https://fitness.example.com (no path, no trailing slash).');
   process.exit(1);
 }
 
@@ -24,11 +34,14 @@ try {
   console.error(`Data file ${FILE} not usable: ${(e as Error).message}. Writes answer 503 until it is fixed.`);
 }
 
-const server = createServer(createHandler({ file: FILE, origin: ORIGIN }));
+const handler = createHandler({ file: FILE, origin: ORIGIN });
+const server = createServer(handler);
 server.listen(PORT, () => console.log(`Listening on ${PORT}, accepting records from ${ORIGIN}`));
 
 // Stop taking requests, let running ones (and their writes) finish, then exit.
 process.on('SIGTERM', () => {
-  server.close(() => process.exit(0));
+  server.close();
   server.closeIdleConnections();
+  // A request whose client went away still finishes its write.
+  void handler.drain().then(() => process.exit(0));
 });

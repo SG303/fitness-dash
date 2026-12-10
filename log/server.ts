@@ -20,6 +20,8 @@ export interface Options {
   origin: string | null;
   /** Writes the new content; replaceable in tests to simulate a failing disk. */
   write?: (path: string, content: string) => Promise<void>;
+  /** Syncs the file and its directory to disk; replaceable in tests. */
+  flush?: (path: string) => Promise<void>;
   now?: () => Date;
 }
 
@@ -50,12 +52,31 @@ export async function writeAtomic(path: string, content: string): Promise<void> 
     await unlink(temp).catch(() => {});
     throw e;
   }
+  await syncDir(path);
+}
+
+async function syncDir(path: string): Promise<void> {
   const dir = await open(dirname(path), 'r');
   try {
     await dir.sync();
   } finally {
     await dir.close();
   }
+}
+
+/**
+ * Syncs the file and its directory. Runs before answering a batch that wrote
+ * nothing: an earlier write may have renamed the file but failed to sync the
+ * directory, and its records must not be acknowledged before they are durable.
+ */
+export async function flushFile(path: string): Promise<void> {
+  const handle = await open(path, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await syncDir(path);
 }
 
 /** Reads and checks the data file. The service never creates it: a missing or broken file is an operator error. */
@@ -103,8 +124,11 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
 
 export function createHandler(options: Options) {
   const write = options.write ?? writeAtomic;
+  const flush = options.flush ?? flushFile;
   const now = options.now ?? (() => new Date());
   let queue: Promise<unknown> = Promise.resolve();
+  let active = 0;
+  let idle: (() => void) | null = null;
 
   /** Writes run one after another; each sees the file the previous one wrote. */
   function serialized<T>(task: () => Promise<T>): Promise<T> {
@@ -117,7 +141,8 @@ export function createHandler(options: Options) {
     // A JSON content type forces a CORS preflight, which is never answered.
     if (req.headers['content-type'] !== 'application/json') throw new HttpError(415, 'content type must be application/json');
     if (req.headers['sec-fetch-site'] === 'cross-site') throw new HttpError(403, 'cross-site request');
-    if (options.origin !== null && req.headers.origin !== options.origin) throw new HttpError(403, 'origin not allowed');
+    const origin = req.headers.origin;
+    if (origin === 'null' || (options.origin !== null && origin !== options.origin)) throw new HttpError(403, 'origin not allowed');
   }
 
   async function postRecords(req: IncomingMessage) {
@@ -137,9 +162,14 @@ export function createHandler(options: Options) {
       const revision = revisionOf(data);
       // A file older than what the client already confirmed: the server was restored from a backup.
       if (!batch.recovery && revision < batch.base_revision) return { status: 409, body: { error: 'server restored', revision } };
+      const next = (batch.recovery ? Math.max(revision, batch.base_revision) : revision) + 1;
+      if (next > Number.MAX_SAFE_INTEGER) throw new HttpError(400, 'revision too large');
       const { file, results, changed } = applyRecords(data, batch.records);
-      if (!changed && !batch.recovery) return { status: 200, body: { results, revision, file: data } };
-      file.revision = (batch.recovery ? Math.max(revision, batch.base_revision) : revision) + 1;
+      if (!changed && !batch.recovery) {
+        await flush(options.file);
+        return { status: 200, body: { results, revision, file: data } };
+      }
+      file.revision = next;
       file.updated_at = now().toISOString();
       await write(options.file, `${JSON.stringify(file, null, 2)}\n`);
       return { status: 200, body: { results, revision: file.revision, file } };
@@ -155,7 +185,23 @@ export function createHandler(options: Options) {
     }
   }
 
-  return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    active += 1;
+    try {
+      await route(req, res);
+    } finally {
+      active -= 1;
+      if (active === 0) idle?.();
+    }
+  }
+
+  /** Resolves once no request is running and every queued write is done, for a graceful shutdown. */
+  handle.drain = async (): Promise<void> => {
+    while (active > 0) await new Promise<void>((resolve) => (idle = resolve));
+    await queue;
+  };
+
+  async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = new URL(req.url ?? '/', 'http://localhost').pathname;
     try {
       let result: { status: number; body: unknown };
@@ -171,5 +217,7 @@ export function createHandler(options: Options) {
       // Nothing was written, so nothing is acknowledged: the client sends the batch again.
       sendJson(res, status, { error: e instanceof HttpError ? e.message : 'write failed' });
     }
-  };
+  }
+
+  return handle;
 }

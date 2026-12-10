@@ -1,8 +1,8 @@
 # fitness-dash
 
 Personal, mobile-first dashboard for a gym log: a static Svelte app served by
-Caddy in a container, reading `trainingsdaten.json` written by a Hermes agent
-on the same host. Public repository.
+Caddy in a container, reading `trainingsdaten.json`, whose only writer is the
+log service in `log/` (it replaces the Hermes agent that wrote the history). Public repository.
 
 Follows the SG303 baseline v2 (`sgstack/global/AGENTS.md`,
 `sgstack/baseline/tools.md`). If you cannot read those: work on a branch,
@@ -45,8 +45,9 @@ versioned GitHub releases without build artifacts.
   field lengths) are constants at its top.
 - Dates are `YYYY-MM-DD` strings; arithmetic uses UTC day numbers
   (`src/lib/dates.ts`). "Today" comes from the `timezone` field of the data.
-- Hermes owns `trainingsdaten.json`; the dashboard never writes it. Its rules
-  live in `README.md` next to the data file (corrections, comments, skips).
+- The log service owns `trainingsdaten.json`; the browser never writes it
+  directly, only through records. Hermes-only fields in the file (such as
+  `performance_entry_ids`) are kept untouched.
   A correction is a new entry with `corrects_entry_id` set to the entry it
   replaces; the dashboard drops the replaced entry, and an entry of type
   `retracted` removes it. Sessions `in_progress` or `retracted` do not count.
@@ -77,7 +78,7 @@ versioned GitHub releases without build artifacts.
   react-native-body-highlighter (MIT); keep its licence header. The step
   colours `--load-1` … `--load-5` and the figure colours `--fig-*` in
   `app.css` were checked for clear steps against the body in both themes.
-- Mount the data directory, not the file: Hermes replaces the file, and a
+- Mount the data directory, not the file: the log service replaces the file, and a
   single-file bind mount would keep the old inode. `Caddyfile` exposes only
   `/data/trainingsdaten.json`; the directory also holds private photos.
 - The log service lives in `log/`: `server.ts` holds the HTTP handler and the

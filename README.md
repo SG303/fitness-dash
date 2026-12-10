@@ -2,9 +2,9 @@
 
 # fitness-dash
 
-A small, mobile-first dashboard for a personal gym log. It reads the
-`trainingsdaten.json` file that a Hermes agent keeps
-up to date and shows:
+A small, mobile-first dashboard for a personal gym log. It reads
+`trainingsdaten.json`, which its log service writes (the history before it
+came from a Hermes agent and is taken over unchanged), and shows:
 
 - a calendar of training days for the last 12 months, with the details of each workout,
 - the duration of each workout, if Hermes knows it,

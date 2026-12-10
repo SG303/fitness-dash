@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createHandler, writeAtomic, type Options } from './server.ts';
+import { createHandler, flushFile, writeAtomic, type Options } from './server.ts';
 
 const ORIGIN = 'https://fitness.example.com';
 const S1 = '11111111-1111-4111-8111-111111111111';
@@ -114,6 +114,88 @@ describe('log service', () => {
     expect((await second.json()).results).toEqual([{ status: 'accepted' }]);
   });
 
+  it('syncs to disk before acknowledging a retry whose first write failed after the rename', async () => {
+    let failSync = true;
+    const flushed: string[] = [];
+    await start({
+      write: async (path, content) => {
+        await writeAtomic(path, content);
+        // The directory sync failed: the new file is visible but maybe not durable.
+        if (failSync) throw new Error('fsync failed');
+      },
+      flush: async (path) => {
+        flushed.push(path);
+        await flushFile(path);
+      },
+    });
+    expect((await post({ base_revision: 0, records: [session()] })).status).toBe(500);
+    failSync = false;
+    const retry = await post({ base_revision: 0, records: [session()] });
+    expect((await retry.json()).results).toEqual([{ status: 'duplicate' }]);
+    expect(flushed).toEqual([file]);
+  });
+
+  it('never writes a revision it could not read back', async () => {
+    const disk = await onDisk();
+    await writeFile(file, JSON.stringify({ ...disk, revision: Number.MAX_SAFE_INTEGER - 1 }));
+    await start();
+    expect((await post({ base_revision: 0, records: [session()] })).status).toBe(200);
+    expect((await fetch(`${base}/api/health`)).status).toBe(200);
+    // One more write would overflow: refused without touching the file.
+    expect((await post({ base_revision: 0, records: [entry()] })).status).toBe(400);
+    expect((await onDisk()).revision).toBe(Number.MAX_SAFE_INTEGER);
+    await writeFile(file, JSON.stringify({ ...disk, revision: 1 }));
+    const recovery = await post({ base_revision: Number.MAX_SAFE_INTEGER, recovery: true, records: [session()] });
+    expect(recovery.status).toBe(400);
+    expect((await onDisk()).revision).toBe(1);
+  });
+
+  it('is unhealthy with entries the rules cannot read', async () => {
+    const disk = await onDisk();
+    await writeFile(file, JSON.stringify({ ...disk, performance_entries: [...disk.performance_entries, null] }));
+    await start();
+    expect((await fetch(`${base}/api/health`)).status).toBe(503);
+    expect((await post({ base_revision: 0, records: [session()] })).status).toBe(503);
+  });
+
+  it('stores no derived plans for a rejected plan record, and keeps extra plan fields', async () => {
+    await start();
+    const badPlan = { type: 'plan', plan: 'A', exercises: [{ exercise_id: 'x', name: null, measurement: 'reps', sets: 3 }], removed: false, updated_at: 'nope' };
+    await post({ base_revision: 0, records: [badPlan, session()] });
+    expect(await onDisk()).not.toHaveProperty('plans');
+    const disk = await onDisk();
+    await writeFile(file, JSON.stringify({ ...disk, plans: { A: { exercises: [], removed: false, note: 'keep' } } }));
+    const plan = { ...badPlan, updated_at: '2026-12-01T19:00:00.000Z' };
+    expect((await (await post({ base_revision: 1, records: [plan] })).json()).results).toEqual([{ status: 'accepted' }]);
+    expect((await onDisk()).plans.A).toMatchObject({ note: 'keep', removed: false });
+  });
+
+  it('finishes a running write before shutting down', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const handler = createHandler({
+      file,
+      origin: ORIGIN,
+      write: async (path, content) => {
+        await gate;
+        await writeAtomic(path, content);
+      },
+    });
+    server = createServer(handler);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const pending = post({ base_revision: 0, records: [session()] });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    let drained = false;
+    const drain = handler.drain().then(() => (drained = true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(drained).toBe(false);
+    release();
+    await drain;
+    expect((await onDisk()).revision).toBe(1);
+    await pending;
+  });
+
   it('answers 409 when the server was restored to an older revision, and a recovery batch goes through', async () => {
     await start();
     await post({ base_revision: 0, records: [session()] });
@@ -149,6 +231,10 @@ describe('log service', () => {
     await start();
     const body = { base_revision: 0, records: [session()] };
     expect((await post(body, { Origin: 'https://evil.example.com' })).status).toBe(403);
+    expect((await post(body, { Origin: 'null' })).status).toBe(403);
+    // Also the dev server, which has no fixed origin, refuses an opaque origin.
+    server.close();
+    await start({ origin: null });
     expect((await post(body, { Origin: 'null' })).status).toBe(403);
     expect((await post(body, { 'Sec-Fetch-Site': 'cross-site' })).status).toBe(403);
     expect((await post(body, { 'Content-Type': 'text/plain' })).status).toBe(415);
