@@ -37,7 +37,7 @@
       {#each workout.entries as entry (entry.entry_id)}
         {@const info = pointFor(entry.exercise_id, workout.id)}
         <li>
-          <span class="name">{exerciseName(entry.exercise_id, entry.exercise_name)}</span>
+          <span class="name">{exerciseName(entry.exercise_id, entry.exercise_name, model.names)}</span>
           <span class="sets">{info?.point.sets}</span>
           <span class="value figure">
             {#if info?.point.record}<span class="record" aria-hidden="true">▲</span><span class="visually-hidden">Neuer Rekord:</span>{/if}
@@ -47,7 +47,7 @@
       {/each}
       {#each workout.skipped as entry (entry.entry_id)}
         <li class="skipped">
-          <span class="name">{exerciseName(entry.exercise_id, entry.exercise_name)}</span>
+          <span class="name">{exerciseName(entry.exercise_id, entry.exercise_name, model.names)}</span>
           <span class="sets">ausgelassen</span>
         </li>
       {/each}

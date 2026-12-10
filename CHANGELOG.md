@@ -6,6 +6,14 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The next workout follows the plans in the data file (`plans`) in
+  alphabetical order (A → B → C → A) instead of a fixed A/B rotation; without
+  stored plans each plan is its latest workout, as before.
+- Workouts still in progress or retracted no longer count in the stats, the
+  rotation and the charts, and retracted entries disappear.
+
 ## [0.5.0] - 2026-11-22
 
 ### Added

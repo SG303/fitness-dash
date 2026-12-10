@@ -1,8 +1,8 @@
 import { daysBetween, isoWeek, addDays, weekStart } from './dates';
-import type { RawData, RawEntry, RawSet, RawWeightData } from './types';
+import { currentEntries, own, plansOf, setCount } from './records';
+import type { RawData, RawEntry, RawPlan, RawSet, RawWeightData } from './types';
 
-/** Training A and B alternate. */
-export const PLAN_ROTATION = ['A', 'B'];
+export { setCount };
 /** A week counts towards the streak with at least this many workouts. */
 export const WEEKLY_TARGET = 2;
 /** An exercise is stalled when its last this-many sessions brought no progress. */
@@ -191,6 +191,12 @@ export interface Model {
   weeks: WeekVolume[];
   exercises: Exercise[];
   next: NextWorkout | null;
+  /** Plans of the file, or derived from the history while it has none. */
+  plans: Record<string, RawPlan>;
+  /** Keys of the plans that rotate, in rotation order (alphabetical). */
+  rotation: string[];
+  /** Display names from the plans, by exercise_id; they take precedence over EXERCISE_NAMES. */
+  names: Map<string, string>;
 }
 
 export interface MuscleExercise {
@@ -245,6 +251,7 @@ export function parseData(json: unknown): RawData {
   if (!Array.isArray(data.performance_entries)) {
     throw new DataError('Der Datei fehlt die Liste performance_entries.');
   }
+  const plans = typeof data.plans === 'object' && data.plans !== null ? data.plans : undefined;
   return {
     schema_version: 1,
     updated_at: data.updated_at ?? '',
@@ -252,6 +259,8 @@ export function parseData(json: unknown): RawData {
     sessions: data.sessions ?? {},
     performance_entries: data.performance_entries,
     exercise_comments: data.exercise_comments ?? {},
+    ...(plans && { plans }),
+    revision: typeof data.revision === 'number' ? data.revision : 0,
   };
 }
 
@@ -311,9 +320,18 @@ function humanize(id: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** Display name: the short name from EXERCISE_NAMES, else Hermes' name, else the id. */
-export function exerciseName(id: string, name?: string | null): string {
-  return EXERCISE_NAMES[id] ?? name ?? humanize(id);
+/** Display name: the name from the plans, else the short name from EXERCISE_NAMES, else the logged name, else the id. */
+export function exerciseName(id: string, name?: string | null, names?: Map<string, string>): string {
+  return names?.get(id) ?? own(EXERCISE_NAMES, id) ?? name ?? humanize(id);
+}
+
+/** Display names the plans set, by exercise_id. */
+function planNames(plans: Record<string, RawPlan>): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const key of Object.keys(plans).sort()) {
+    for (const e of plans[key].exercises) if (e.name && !names.has(e.exercise_id)) names.set(e.exercise_id, e.name);
+  }
+  return names;
 }
 
 function byPosition(a: RawEntry, b: RawEntry): number {
@@ -322,10 +340,9 @@ function byPosition(a: RawEntry, b: RawEntry): number {
 
 function groupWorkouts(data: RawData): Workout[] {
   const groups = new Map<string, Workout>();
-  const corrected = new Set(data.performance_entries.map((e) => e.corrects_entry_id).filter(Boolean));
-  for (const entry of data.performance_entries) {
-    if (corrected.has(entry.entry_id)) continue;
-    const session = entry.session_id ? data.sessions[entry.session_id] : undefined;
+  // Workouts in progress or retracted do not count; neither do corrected or retracted entries.
+  for (const entry of currentEntries(data)) {
+    const session = entry.session_id ? own(data.sessions, entry.session_id) : undefined;
     const date = session?.workout_date ?? entry.workout_date;
     if (!date) continue;
     const id = entry.session_id ?? `${date}-${entry.plan ?? ''}`;
@@ -348,11 +365,11 @@ function groupWorkouts(data: RawData): Workout[] {
     workout.skipped.sort(byPosition);
   }
   return [...groups.values()]
-    .filter((w) => w.entries.length > 0 || data.sessions[w.id]?.status === 'completed')
+    .filter((w) => w.entries.length > 0 || own(data.sessions, w.id)?.status === 'completed')
     .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
 }
 
-function buildExercises(workouts: Workout[], data: RawData): Exercise[] {
+function buildExercises(workouts: Workout[], data: RawData, rotation: string[], names: Map<string, string>): Exercise[] {
   const byId = new Map<string, { entry: RawEntry; workout: Workout }[]>();
   for (const workout of workouts) {
     for (const entry of workout.entries) {
@@ -378,10 +395,10 @@ function buildExercises(workouts: Workout[], data: RawData): Exercise[] {
     const base = points[points.length - STALL_SESSIONS - 1];
     const stalled = base !== undefined && !points.slice(-STALL_SESSIONS).some((p) => better(p, base));
     const lastEntry = list[list.length - 1].entry;
-    const comment = data.exercise_comments[id]?.text ?? null;
+    const comment = own(data.exercise_comments, id)?.text ?? null;
     exercises.push({
       id,
-      name: exerciseName(id, lastEntry.exercise_name),
+      name: exerciseName(id, lastEntry.exercise_name, names),
       plan: list[list.length - 1].workout.plan,
       position: lastEntry.plan_position,
       unit,
@@ -394,7 +411,7 @@ function buildExercises(workouts: Workout[], data: RawData): Exercise[] {
     });
   }
 
-  const planRank = (p: string | null) => (p === null ? 99 : PLAN_ROTATION.indexOf(p) + 1 || 50);
+  const planRank = (p: string | null) => (p === null ? 99 : rotation.indexOf(p) + 1 || 50);
   return exercises.sort(
     (a, b) =>
       planRank(a.plan) - planRank(b.plan) ||
@@ -403,36 +420,45 @@ function buildExercises(workouts: Workout[], data: RawData): Exercise[] {
   );
 }
 
-function nextPlan(last: Workout | null): string | null {
-  if (!last) return null;
-  const index = last.plan ? PLAN_ROTATION.indexOf(last.plan) : -1;
-  return PLAN_ROTATION[(index + 1) % PLAN_ROTATION.length];
+/** Plans rotate in alphabetical order of their keys: the next key after the last workout's plan, wrapping around. */
+export function nextPlan(rotation: string[], lastPlan: string | null): string | null {
+  if (rotation.length === 0) return null;
+  if (lastPlan === null) return rotation[0];
+  return rotation.find((key) => key > lastPlan) ?? rotation[0];
 }
 
-function buildNext(workouts: Workout[], exercises: Exercise[], data: RawData): NextWorkout | null {
-  const plan = nextPlan(workouts[workouts.length - 1] ?? null);
+function buildNext(
+  workouts: Workout[],
+  exercises: Exercise[],
+  data: RawData,
+  plans: Record<string, RawPlan>,
+  rotation: string[],
+  names: Map<string, string>,
+): NextWorkout | null {
+  const last = workouts[workouts.length - 1] ?? null;
+  // Without any workout only explicitly stored plans name a first one.
+  if (!last && !data.plans) return null;
+  const plan = nextPlan(rotation, last?.plan ?? null);
   if (!plan) return null;
   const known = new Map(exercises.map((e) => [e.id, e]));
   const template = workouts.findLast((w) => w.plan === plan);
 
-  const items: NextItem[] = template
-    ? [...template.entries, ...template.skipped].sort(byPosition).map((entry) => {
-        const exercise = known.get(entry.exercise_id) ?? null;
-        return {
-          id: entry.exercise_id,
-          name: exercise?.name ?? exerciseName(entry.exercise_id, entry.exercise_name),
-          exercise,
-          skippedLastTime: template.skipped.includes(entry),
-          comment: data.exercise_comments[entry.exercise_id]?.text ?? null,
-        };
-      })
-    : [];
+  const items: NextItem[] = plans[plan].exercises.map((x) => {
+    const exercise = known.get(x.exercise_id) ?? null;
+    return {
+      id: x.exercise_id,
+      name: exercise?.name ?? exerciseName(x.exercise_id, null, names),
+      exercise,
+      skippedLastTime: template?.skipped.some((e) => e.exercise_id === x.exercise_id) ?? false,
+      comment: own(data.exercise_comments, x.exercise_id)?.text ?? null,
+    };
+  });
 
   const openComments = template
     ? []
     : Object.values(data.exercise_comments)
-        .filter((c) => c.text && !known.has(c.exercise_id))
-        .map((c) => ({ id: c.exercise_id, name: exerciseName(c.exercise_id), text: c.text as string }));
+        .filter((c) => c.text && !known.has(c.exercise_id) && !items.some((i) => i.id === c.exercise_id))
+        .map((c) => ({ id: c.exercise_id, name: exerciseName(c.exercise_id, null, names), text: c.text as string }));
 
   return { plan, basedOn: template?.date ?? null, items, openComments };
 }
@@ -483,7 +509,12 @@ export function buildModel(data: RawData, today: string): Model {
   const workoutsByDate = new Map<string, Workout[]>();
   for (const w of workouts) workoutsByDate.set(w.date, [...(workoutsByDate.get(w.date) ?? []), w]);
   const lastWorkout = workouts[workouts.length - 1] ?? null;
-  const exercises = buildExercises(workouts, data);
+  const plans = plansOf(data);
+  const rotation = Object.keys(plans)
+    .filter((key) => !plans[key].removed)
+    .sort();
+  const names = planNames(plans);
+  const exercises = buildExercises(workouts, data, rotation, names);
   const weeks = buildWeeks(workouts, today);
   const duration = averageDuration(workouts);
 
@@ -502,15 +533,11 @@ export function buildModel(data: RawData, today: string): Model {
     durationWorkouts: duration.count,
     weeks,
     exercises,
-    next: buildNext(workouts, exercises, data),
+    next: buildNext(workouts, exercises, data, plans, rotation, names),
+    plans,
+    rotation,
+    names,
   };
-}
-
-/** Sets of an entry; sets reported per side count once ("2 × 12 pro Seite" is two sets). */
-export function setCount(sets: RawSet[]): number {
-  const perSide = new Map<string, number>();
-  for (const s of sets) perSide.set(s.side ?? '', (perSide.get(s.side ?? '') ?? 0) + 1);
-  return Math.max(0, ...perSide.values());
 }
 
 export function loadStep(perWeek: number): number {
@@ -520,7 +547,7 @@ export function loadStep(perWeek: number): number {
 }
 
 function trains(exerciseId: string, muscle: MuscleId): boolean {
-  const muscles = EXERCISE_MUSCLES[exerciseId];
+  const muscles = own(EXERCISE_MUSCLES, exerciseId);
   return !!muscles && (muscles.main.includes(muscle) || muscles.secondary.includes(muscle));
 }
 
@@ -536,7 +563,7 @@ export function buildMuscleMap(model: Model, weeks: number): MuscleMap {
 
   for (const workout of model.workouts) {
     for (const entry of workout.entries) {
-      const muscles = EXERCISE_MUSCLES[entry.exercise_id];
+      const muscles = own(EXERCISE_MUSCLES, entry.exercise_id);
       const count = setCount(entry.sets);
       if (!muscles || count === 0) continue;
       const roles = [
@@ -570,7 +597,7 @@ export function buildMuscleMap(model: Model, weeks: number): MuscleMap {
       a.name.localeCompare(b.name, 'de'),
   );
 
-  const unmapped = model.exercises.filter((e) => !EXERCISE_MUSCLES[e.id]).map((e) => ({ id: e.id, name: e.name }));
+  const unmapped = model.exercises.filter((e) => !own(EXERCISE_MUSCLES, e.id)).map((e) => ({ id: e.id, name: e.name }));
   return { weeks, start, end: model.today, muscles, unmapped };
 }
 
