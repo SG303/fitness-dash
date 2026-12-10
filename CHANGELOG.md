@@ -6,6 +6,8 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-10
+
 ### Added
 
 - Log workouts in the app: "Training starten" on the start page opens the
@@ -110,7 +112,8 @@ project uses [Semantic Versioning](https://semver.org/).
 - The app is now called "Fitness-Dash" (headline, browser tab and installed
   app).
 
-[Unreleased]: https://github.com/SG303/fitness-dash/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/SG303/fitness-dash/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/SG303/fitness-dash/compare/v0.5.0...v1.0.0
 [0.5.0]: https://github.com/SG303/fitness-dash/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/SG303/fitness-dash/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/SG303/fitness-dash/compare/v0.2.0...v0.3.0
