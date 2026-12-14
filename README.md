@@ -1,6 +1,22 @@
-<img src="public/icon.svg" width="64" height="64" alt="">
+<p align="center"><img src="public/icon.svg" alt="fitness-dash logo" width="160"></p>
+<h1 align="center">fitness-dash</h1>
+<p align="center"><b>A small, mobile-first dashboard for a personal gym log</b></p>
 
-# fitness-dash
+![fitness-dash training calendar (sample data)](assets/screenshot.png)
+
+> [!NOTE]
+> Personal project, built with AI coding agents under my supervision. Review the code carefully before you use it.
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Run it](#run-it)
+- [Develop](#develop)
+- [Data format](#data-format)
+- [Credits](#credits)
+- [Status](#status)
+
+## Overview
 
 A small, mobile-first dashboard for a personal gym log. It reads
 `trainingsdaten.json`, which its log service writes (the history before it
@@ -32,9 +48,6 @@ All numbers are computed in the browser from the JSON file; there is no
 database. Two small services run next to the app: the log service, the only
 writer of the training file, and the optional Withings service below, which
 fetches body weight.
-
-> [!NOTE]
-> Personal project, built with AI coding agents under my supervision. Review the code carefully before you use it.
 
 ## Run it
 
