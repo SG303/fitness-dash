@@ -6,6 +6,12 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Releases also tag the three images with `<major.minor>` (for example `1.2`),
+  which moves to the newest patch release. Merging a new version to `main`
+  publishes it, after CI has started all three images once.
+
 ## [1.0.0] - 2026-12-10
 
 ### Added

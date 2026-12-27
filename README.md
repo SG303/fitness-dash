@@ -133,8 +133,14 @@ directly. The log service's Origin check stops browsers, not such clients.
 
 Each release publishes the images `ghcr.io/sg303/fitness-dash` (web),
 `ghcr.io/sg303/fitness-dash-log` and `ghcr.io/sg303/fitness-dash-withings`
-with the version as tag (for example `1.0.0`), for linux/amd64. Web and log
-service belong together: update them to the same version.
+for linux/amd64, tagged with the version (for example `1.2.3`) and with
+`<major.minor>` (`1.2`), which moves to the newest patch release. There is no
+`latest` tag. Web and log service belong together: update them to the same
+version.
+
+A release happens when a new `version` in `package.json` is merged to `main`:
+CI tests the app, starts the images, publishes them and then creates the tag
+and the GitHub release.
 
 ### Install as an app
 
@@ -228,6 +234,7 @@ WEIGHT_DIR=/path/to/dir npm run dev # with a real gewichtsdaten.json
 npm test && npm run lint && npm run typecheck && npm run build
 npx playwright install chromium   # once
 npm run test:e2e        # end-to-end tests against the built app
+./scripts/docker-smoke.sh   # builds and starts the three images
 ```
 
 `sample-data/` holds fictional data in the same format, for training and weight.
