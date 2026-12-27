@@ -16,6 +16,8 @@ personal data; English for everything in the repo; talk to me in German.
 - End-to-end: `npm run test:e2e` (Playwright against the built app and the
   real log service handler on a temp copy of the sample data; first run
   `npx playwright install chromium`)
+- Docker smoke test: `./scripts/docker-smoke.sh` (builds and starts the three
+  images with sample data, without real credentials; needs only Docker)
 - Lint and types: `npm run lint && npm run typecheck`
 - Run locally: `npm run dev` (binds 0.0.0.0, port 5173, temp copy of the
   sample data; `DATA_DIR=<dir>` copies real data instead)
@@ -25,19 +27,20 @@ personal data; English for everything in the repo; talk to me in German.
 
 ## Release
 
-Locally the containers are built with `docker compose`. A release publishes
-three images on GHCR with an immutable `X.Y.Z` tag: `ghcr.io/sg303/fitness-dash`
-(web), `ghcr.io/sg303/fitness-dash-log` and `ghcr.io/sg303/fitness-dash-withings`
-(linux/amd64), plus a GitHub release with the CHANGELOG section as notes.
+Locally the containers are built with `docker compose`. Merging a new version
+to `main` publishes it: the `release` job in `ci.yml` pushes three images to
+GHCR (linux/amd64) with the tags `X.Y.Z` and `X.Y`:
+`ghcr.io/sg303/fitness-dash` (web), `ghcr.io/sg303/fitness-dash-log` and
+`ghcr.io/sg303/fitness-dash-withings`. Then it creates the tag `vX.Y.Z` and
+the GitHub release with the CHANGELOG section as notes.
 
 1. In a PR: set `version` in `package.json` (run `npm install
    --package-lock-only` to sync the lockfile) and move `## [Unreleased]` in
    CHANGELOG.md to `## [X.Y.Z] - YYYY-MM-DD`, with compare links at the bottom.
-2. After the merge, tag the merge commit on `main` with `vX.Y.Z` and push the
-   tag. `release.yml` runs the checks, builds and pushes the three images
-   (refusing to overwrite an existing tag), then creates the GitHub release.
-   It fails if the tag, `package.json` and CHANGELOG disagree. Never move or
-   reuse a tag.
+2. Merge the PR. Once `test` and `docker` pass on `main`, the version is
+   published if its tag does not exist yet; without a new version nothing
+   happens. Never push, move or reuse a tag by hand. If the run fails, re-run
+   it: the tag comes last, so the images are simply pushed again.
 3. New packages on GHCR start private: the owner makes them public once in
    the package settings.
 
