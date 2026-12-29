@@ -6,8 +6,12 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-29
+
 ### Changed
 
+- Updated the libraries built into the app (Svelte 5.63.0, Archivo font 5.3.1)
+  and the build tools. No change in behaviour intended.
 - Releases also tag the three images with `<major.minor>` (for example `1.2`),
   which moves to the newest patch release. Merging a new version to `main`
   publishes it, after CI has started all three images once.
@@ -118,7 +122,8 @@ project uses [Semantic Versioning](https://semver.org/).
 - The app is now called "Fitness-Dash" (headline, browser tab and installed
   app).
 
-[Unreleased]: https://github.com/SG303/fitness-dash/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/SG303/fitness-dash/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/SG303/fitness-dash/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/SG303/fitness-dash/compare/v0.5.0...v1.0.0
 [0.5.0]: https://github.com/SG303/fitness-dash/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/SG303/fitness-dash/compare/v0.3.0...v0.4.0
