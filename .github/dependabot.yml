@@ -39,9 +39,9 @@ updates:
       - dependency-name: typescript
         versions: [">=7.0.0"]
 
-  # Base images in the Dockerfiles (app and Withings sync)
+  # Base images in the Dockerfiles (app, log service and Withings sync)
   - package-ecosystem: docker
-    directories: ["/", "/withings"]
+    directories: ["/", "/log", "/withings"]
     schedule:
       interval: weekly
       day: sunday
