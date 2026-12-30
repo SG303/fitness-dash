@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatNumber } from '../lib/format';
+  import { i18n } from '../lib/i18n';
   import type { Figure, View } from '../lib/body-art';
   import type { MuscleId, MuscleLoad } from '../lib/model';
 
@@ -21,11 +22,12 @@
     ring: boolean;
   } = $props();
 
-  const caption = $derived(view === 'front' ? 'Vorne' : 'Hinten');
+  const t = $derived(i18n.t);
+  const caption = $derived(view === 'front' ? t.muscles.front : t.muscles.back);
   const clipId = (m: number, p: number) => `clip-${view}-${m}-${p}`;
   const fill = (step: number) => (step === 0 ? `url(#hatch-${view})` : `var(--load-${step})`);
   const label = (load: MuscleLoad) =>
-    `${load.name}: ${load.step === 0 ? 'nicht trainiert' : `${formatNumber(load.perWeek)} Sätze pro Woche`}`;
+    t.muscles.muscleAria(t.muscles.names[load.id].name, load.step === 0 ? null : formatNumber(load.perWeek, i18n.lang));
 
   // The split lines between the deltoid heads stay inside the deltoid shape.
   const deltoids = $derived(figure.muscles.find((part) => part.muscle === 'side_delts')?.paths ?? []);
@@ -39,7 +41,7 @@
 {/snippet}
 
 <figure class="view">
-  <svg class="body" viewBox={figure.viewBox} role="group" aria-label="Körper {caption.toLowerCase()}">
+  <svg class="body" viewBox={figure.viewBox} role="group" aria-label={t.muscles.bodyAria(view)}>
     <defs>
       <pattern id="hatch-{view}" patternUnits="userSpaceOnUse" width="22" height="22" patternTransform="rotate(45)">
         <rect class="hatch-ground" width="22" height="22" />
@@ -74,7 +76,6 @@
 
     <!-- Each muscle takes keyboard focus in one view only (KEYBOARD_ORDER); its copy in the other view is for pointers. -->
     {#each figure.muscles as part, m (part.muscle)}
-      {@const load = loads.get(part.muscle)!}
       {#if keyboard.has(part.muscle)}
         <g
           class="muscle"
@@ -82,14 +83,14 @@
           data-key={part.muscle}
           role="radio"
           aria-checked={part.muscle === selected}
-          aria-label={label(load)}
+          aria-label={label(loads.get(part.muscle)!)}
           tabindex={part.muscle === selected ? 0 : -1}
-          style:fill={fill(load.step)}
+          style:fill={fill(loads.get(part.muscle)!.step)}
         >
           {@render shapes(m)}
         </g>
       {:else}
-        <g class="muscle" data-muscle={part.muscle} aria-hidden="true" style:fill={fill(load.step)}>
+        <g class="muscle" data-muscle={part.muscle} aria-hidden="true" style:fill={fill(loads.get(part.muscle)!.step)}>
           {@render shapes(m)}
         </g>
       {/if}
@@ -121,8 +122,8 @@
   }
 
   figcaption {
-    color: var(--ink-2);
-    font-size: var(--step--1);
+    color: var(--soft);
+    font-size: var(--text-s);
   }
 
   .body {
@@ -178,7 +179,6 @@
     outline: none;
   }
 
-  /* A fine line in the body colour separates neighbouring muscles. */
   .muscle path {
     stroke: var(--fig-body);
     stroke-width: 1.5px;
@@ -189,7 +189,7 @@
 
   @media (hover: hover) {
     .muscle:hover path {
-      stroke: var(--ink-2);
+      stroke: var(--soft);
     }
   }
 
@@ -212,9 +212,8 @@
     vector-effect: non-scaling-stroke;
   }
 
-  /* Keyboard focus: the app's green focus ring under the selection outline. */
   .halo .ring {
-    stroke: var(--green);
+    stroke: var(--accent);
     stroke-width: 7px;
   }
 </style>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { device } from '../lib/device.svelte';
   import { formatTimestamp } from '../lib/format';
+  import { i18n, setLang, type Lang } from '../lib/i18n';
   import DataTools from './DataTools.svelte';
   import ThemeSwitch from './ThemeSwitch.svelte';
 
@@ -21,50 +22,59 @@
     onreload: () => void;
     onexport: () => void;
   } = $props();
+
+  const t = $derived(i18n.t);
+  const LANGS: Lang[] = ['de', 'en'];
 </script>
 
 <section class="more" aria-labelledby="more-title">
-  <h1 id="more-title" class="headline" tabindex="-1">Einstellungen</h1>
+  <h1 id="more-title" class="headline" tabindex="-1">{t.more.title}</h1>
 
   <div class="group">
-    <h2 class="label">Darstellung</h2>
-    <p class="note">Folgt dem Gerät oder bleibt fest hell oder dunkel.</p>
+    <h2 class="label">{t.theme.label}</h2>
+    <p class="note">{t.theme.note}</p>
     <ThemeSwitch />
+  </div>
+
+  <div class="group">
+    <h2 class="label">{t.lang.label}</h2>
+    <p class="note">{t.lang.note}</p>
+    <div class="switch" role="group" aria-label={t.lang.label}>
+      {#each LANGS as code (code)}
+        <button type="button" aria-pressed={i18n.lang === code} onclick={() => setLang(code)}>
+          {t.lang[code]}
+        </button>
+      {/each}
+    </div>
   </div>
 
   {#if device.logging || device.hasLocalData}
     <div class="group">
-      <h2 class="label">Daten</h2>
-      <p class="note">
-        Sichere eine vollständige Kopie als JSON oder spiele eine Gerätesicherung (Export) wieder ein.
-      </p>
+      <h2 class="label">{t.more.dataTitle}</h2>
+      <p class="note">{t.more.dataNote}</p>
       <DataTools {onexport} />
     </div>
   {/if}
 
   <div class="group">
-    <h2 class="label">Withings</h2>
-    <p class="note">
-      {hasWeight
-        ? 'Gewichtsmessungen werden automatisch aus dem Withings-Dienst übernommen.'
-        : 'Optionaler Dienst für Körpergewicht von einer Withings-Waage.'}
-    </p>
-    <p><a class="ext" href="/withings/">Withings-Verbindung prüfen</a></p>
+    <h2 class="label">{t.more.withingsTitle}</h2>
+    <p class="note">{hasWeight ? t.more.withingsActive : t.more.withingsOptional}</p>
+    <p><a class="ext" href="/withings/">{t.more.withingsLink}</a></p>
   </div>
 
   <div class="group">
-    <h2 class="label">Datenstand</h2>
+    <h2 class="label">{t.more.statusTitle}</h2>
     <p class="note">
-      {updatedAt && timeZone ? `Zuletzt aktualisiert: ${formatTimestamp(updatedAt, timeZone)}` : 'Noch kein Datenstand geladen.'}
+      {updatedAt && timeZone ? t.more.statusAt(formatTimestamp(updatedAt, timeZone)) : t.more.statusNone}
     </p>
     <div class="actions">
       <button type="button" class="outline" onclick={onreload} disabled={loading}>
-        {loading ? 'Lädt …' : 'Neu laden'}
+        {loading ? t.common.loading : t.common.reload}
       </button>
     </div>
   </div>
 
-  <p class="version">Fitness-Dash v{version}</p>
+  <p class="version">{t.appName} v{version}</p>
 </section>
 
 <style>
@@ -89,6 +99,34 @@
     color: var(--soft);
     font-size: var(--text-s);
     max-width: var(--measure);
+  }
+
+  .switch {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .switch button {
+    min-height: var(--control);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--soft);
+    font-size: var(--text-s);
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .switch button:hover {
+    color: var(--ink);
+  }
+
+  .switch button[aria-pressed='true'] {
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: inset 0 -3px 0 var(--accent);
   }
 
   .ext {

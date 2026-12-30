@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { formatLongDate, formatMinutes, formatValue, formatWhole } from '../lib/format';
+  import { formatLongDate, formatMinutes, formatValue, formatWhole, localizeSets } from '../lib/format';
+  import { i18n } from '../lib/i18n';
   import { exerciseName, type Model } from '../lib/model';
   import type { RawData } from '../lib/types';
   import WorkoutEdit from './WorkoutEdit.svelte';
@@ -28,6 +29,7 @@
     return () => oneditChange?.(false);
   });
 
+  const t = $derived(i18n.t);
   const dates = $derived([...model.workoutsByDate.keys()]);
   const index = $derived(dates.indexOf(date));
   const previous = $derived(dates[index - 1] ?? null);
@@ -44,14 +46,14 @@
 
 <div class="day">
   <div class="head">
-    <button type="button" class="step" disabled={!previous} onclick={() => previous && onpick(previous)} aria-label="Früheres Training">
+    <button type="button" class="step" disabled={!previous} onclick={() => previous && onpick(previous)} aria-label={t.calendar.prevWorkout}>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
     </button>
     <h2 class="date" aria-live="polite">
-      {formatLongDate(date)}
-      <span class="plans">{workouts.map((w) => (w.plan ? `Training ${w.plan}` : 'Training')).join(', ')}</span>
+      {formatLongDate(date, i18n.lang)}
+      <span class="plans">{workouts.map((w) => t.common.workout(w.plan)).join(', ')}</span>
     </h2>
-    <button type="button" class="step" disabled={!next} onclick={() => next && onpick(next)} aria-label="Späteres Training">
+    <button type="button" class="step" disabled={!next} onclick={() => next && onpick(next)} aria-label={t.calendar.nextWorkout}>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
     </button>
   </div>
@@ -59,35 +61,39 @@
   {#each workouts as workout (workout.id)}
     <ul class="entries">
       {#each workout.entries as entry (entry.entry_id)}
-        {@const info = pointFor(entry.exercise_id, workout.id)}
         <li>
           <span class="name">{exerciseName(entry.exercise_id, entry.exercise_name, model.names)}</span>
-          <span class="sets">{info?.point.sets}</span>
+          <span class="sets">{localizeSets(pointFor(entry.exercise_id, workout.id)?.point.sets ?? '', i18n.lang)}</span>
           <span class="value figure">
-            {#if info?.point.record}<span class="record" aria-hidden="true">▲</span><span class="visually-hidden">Neuer Rekord:</span>{/if}
-            {info ? formatValue(info.point.value, info.unit) : ''}
+            {#if pointFor(entry.exercise_id, workout.id)?.point.record}
+              <span class="record" aria-hidden="true">▲</span>
+              <span class="visually-hidden">{t.calendar.newRecordSr}</span>
+            {/if}
+            {#if pointFor(entry.exercise_id, workout.id)}
+              {formatValue(pointFor(entry.exercise_id, workout.id)!.point.value, pointFor(entry.exercise_id, workout.id)!.unit, i18n.lang)}
+            {/if}
           </span>
         </li>
       {/each}
       {#each workout.skipped as entry (entry.entry_id)}
         <li class="skipped">
           <span class="name">{exerciseName(entry.exercise_id, entry.exercise_name, model.names)}</span>
-          <span class="sets">ausgelassen</span>
+          <span class="sets">{t.calendar.skipped}</span>
         </li>
       {/each}
     </ul>
     {#if workout.duration !== null || workout.volume > 0}
       <p class="total">
-        {#if workout.duration !== null}<span>Dauer {formatMinutes(workout.duration)} min</span>{/if}
-        {#if workout.volume > 0}<span class="volume">Volumen {formatWhole(workout.volume)} kg</span>{/if}
+        {#if workout.duration !== null}<span>{t.calendar.duration(formatMinutes(workout.duration, i18n.lang))}</span>{/if}
+        {#if workout.volume > 0}<span class="volume">{t.calendar.volume(formatWhole(workout.volume, i18n.lang))}</span>{/if}
       </p>
     {/if}
     {#if canEdit}
       {#if editing === workout.id}
         <WorkoutEdit {workout} {data} {model} />
-        <button type="button" class="edit-toggle" onclick={() => (editing = null)}>Fertig</button>
+        <button type="button" class="edit-toggle" onclick={() => (editing = null)}>{t.common.done}</button>
       {:else}
-        <button type="button" class="edit-toggle" onclick={() => (editing = workout.id)}>Bearbeiten</button>
+        <button type="button" class="edit-toggle" onclick={() => (editing = workout.id)}>{t.common.edit}</button>
       {/if}
     {/if}
   {/each}
@@ -95,10 +101,10 @@
 
 <style>
   .day {
-    margin-top: 1.5rem;
+    margin-top: 1.25rem;
     padding: 1rem 1rem 1.125rem;
-    border-radius: 10px;
-    background: var(--raised);
+    border-radius: var(--radius-m);
+    background: var(--surface);
   }
 
   .head {
@@ -110,16 +116,16 @@
   }
 
   .date {
-    font-size: var(--step-0);
-    font-weight: 700;
+    font-size: var(--text-m);
+    font-weight: 600;
     line-height: 1.3;
     text-align: center;
   }
 
   .plans {
     display: block;
-    color: var(--ink-2);
-    font-size: var(--step--1);
+    color: var(--soft);
+    font-size: var(--text-s);
     font-weight: 400;
   }
 
@@ -159,36 +165,36 @@
     gap: 0.75rem;
     align-items: baseline;
     padding: 0.45rem 0;
-    border-top: 1px solid var(--rule);
-    font-size: var(--step--1);
+    border-top: 1px solid var(--line);
+    font-size: var(--text-s);
   }
 
   .name {
-    font-weight: 600;
-    font-size: var(--step-0);
+    font-weight: 500;
+    font-size: var(--text-m);
   }
 
   .sets {
-    color: var(--ink-2);
+    color: var(--soft);
     font-variant-numeric: tabular-nums;
   }
 
   .value {
-    font-size: var(--step-1);
+    font-size: var(--text-l);
     text-align: right;
     white-space: nowrap;
   }
 
   .record {
-    color: var(--green);
+    color: var(--accent);
     font-size: 0.75em;
   }
 
   .skipped .name {
-    color: var(--ink-3);
+    color: var(--soft);
     font-weight: 400;
     text-decoration: line-through;
-    text-decoration-color: var(--rule);
+    text-decoration-color: var(--line-strong);
   }
 
   .total {
@@ -197,9 +203,9 @@
     gap: 0.25rem 1rem;
     margin-top: 0.5rem;
     padding-top: 0.6rem;
-    border-top: 1px solid var(--rule);
-    color: var(--ink-2);
-    font-size: var(--step--1);
+    border-top: 1px solid var(--line);
+    color: var(--soft);
+    font-size: var(--text-s);
     font-variant-numeric: tabular-nums;
   }
 
@@ -213,11 +219,11 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--ink-2);
-    font-size: var(--step--1);
+    color: var(--soft);
+    font-size: var(--text-s);
     text-decoration: underline;
-    text-decoration-color: var(--rule);
-    text-underline-offset: 3px;
+    text-decoration-color: var(--soft);
+    text-underline-offset: 4px;
     cursor: pointer;
   }
 </style>

@@ -6,6 +6,25 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-30
+
+### Added
+
+- Bilingual UI in German (`de-CH`, Swiss spelling without "ß") and English
+  (`en-CH`), typed without an i18n library (`src/lib/i18n/de.ts`, `en.ts`),
+  including muscle group names and `Intl` number/date formatting. Switchable
+  per device under Settings (`#mehr`).
+
+### Changed
+
+- Calm start page (`StartPage.svelte`): one large headline figure (weekly
+  streak) with the primary workout start button directly below, compact
+  secondary stats strip, and scannable rows that expand inline for next
+  workout, 12-month calendar with day details and edits, and weekly volume &
+  exercise progress, plus links to the muscle map and weight pages.
+- Active workout (`#training`): compact focused header (`←`, plan name,
+  start time and progress counter) with a thin progress bar underneath.
+
 ## [1.2.0] - 2026-12-30
 
 ### Added
@@ -168,7 +187,8 @@ project uses [Semantic Versioning](https://semver.org/).
 - The app is now called "Fitness-Dash" (headline, browser tab and installed
   app).
 
-[Unreleased]: https://github.com/SG303/fitness-dash/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/SG303/fitness-dash/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/SG303/fitness-dash/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/SG303/fitness-dash/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/SG303/fitness-dash/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/SG303/fitness-dash/compare/v1.0.0...v1.0.1

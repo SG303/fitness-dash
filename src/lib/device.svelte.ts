@@ -3,6 +3,7 @@
  * and the sync loop with the log service. The view is the confirmed file plus
  * the outbox (plus the draft, which the training page reads directly).
  */
+import { i18n } from './i18n';
 import { applyRecords, revisionOf, type LogRecord } from './records';
 import { commit, loadState, type Change, type OutboxItem, type StoredRejected } from './store';
 import { canReplace, containsAll, firstBatch, looksRestored, recoveryRecords } from './sync';
@@ -84,7 +85,7 @@ export async function save(change: Change): Promise<void> {
     await commit(change);
     device.storeError = null;
   } catch (e) {
-    device.storeError = 'Speichern auf dem Gerät fehlgeschlagen. Der letzte Schritt ist nicht gesichert.';
+    device.storeError = i18n.t.errors.storeSaveFailed;
     throw e;
   } finally {
     await reload().catch(() => {});
@@ -105,7 +106,7 @@ export async function init(): Promise<void> {
   try {
     await reload();
   } catch {
-    device.storeError = 'Der Gerätespeicher ist nicht verfügbar. Erfassen ist so nicht möglich.';
+    device.storeError = i18n.t.errors.storeUnavailable;
   }
   device.ready = true;
   if (navigator.storage?.persisted) device.persisted = await navigator.storage.persisted().catch(() => null);
@@ -223,7 +224,7 @@ export async function sync(): Promise<void> {
     backoff = 0;
     device.sendError = null;
   } catch (e) {
-    device.sendError = e instanceof HttpStatusError && e.status === 503 ? 'Der Server kann gerade nicht speichern.' : 'Keine Verbindung zum Server.';
+    device.sendError = e instanceof HttpStatusError && e.status === 503 ? i18n.t.errors.serverCannotSave : i18n.t.errors.noConnection;
     scheduleRetry();
   } finally {
     device.syncing = false;
@@ -264,7 +265,7 @@ export async function recover(): Promise<void> {
     });
     device.sendError = null;
   } catch {
-    device.sendError = 'Wiederherstellen fehlgeschlagen. Versuche es später erneut.';
+    device.sendError = i18n.t.errors.recoverFailed;
   } finally {
     device.syncing = false;
   }
@@ -288,7 +289,7 @@ export function exportText(now: Date): string | null {
 /** Restores the rejected records and the draft from an exported file. Returns what was taken over. */
 export async function importText(text: string): Promise<{ rejected: number; draft: boolean }> {
   const backup = readBackup(JSON.parse(text));
-  if (!backup) throw new Error('Die Datei enthält keine Gerätesicherung (device_backup).');
+  if (!backup) throw new Error(i18n.t.more.importNoBackup);
   const draft = backup.draft && !device.draft ? backup.draft : null;
   await save({ addRejected: backup.rejected, ...(draft && { set: { draft } }) });
   return { rejected: backup.rejected.length, draft: draft !== null };

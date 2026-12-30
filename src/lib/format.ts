@@ -1,76 +1,111 @@
+import { i18n, localeFor, textsFor, type Lang, type Locale } from './i18n';
 import type { Unit } from './model';
 
-const LOCALE = 'de-CH';
+interface Formatters {
+  number: Intl.NumberFormat;
+  tenths: Intl.NumberFormat;
+  whole: Intl.NumberFormat;
+  compact: Intl.NumberFormat;
+  dayMonth: Intl.DateTimeFormat;
+  longDate: Intl.DateTimeFormat;
+  month: Intl.DateTimeFormat;
+  monthShort: Intl.DateTimeFormat;
+  fullDate: Intl.DateTimeFormat;
+}
 
-const number = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 });
-const tenths = new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const whole = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 });
-const compact = new Intl.NumberFormat(LOCALE, { notation: 'compact', maximumFractionDigits: 1 });
+const cache = new Map<Locale, Formatters>();
+
+function forLocale(locale: Locale): Formatters {
+  let f = cache.get(locale);
+  if (!f) {
+    f = {
+      number: new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }),
+      tenths: new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+      whole: new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }),
+      compact: new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }),
+      dayMonth: new Intl.DateTimeFormat(locale, { timeZone: 'UTC', day: 'numeric', month: 'short' }),
+      longDate: new Intl.DateTimeFormat(locale, { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }),
+      month: new Intl.DateTimeFormat(locale, { timeZone: 'UTC', month: 'long' }),
+      monthShort: new Intl.DateTimeFormat(locale, { timeZone: 'UTC', month: 'short' }),
+      fullDate: new Intl.DateTimeFormat(locale, { timeZone: 'UTC', day: 'numeric', month: 'numeric', year: 'numeric' }),
+    };
+    cache.set(locale, f);
+  }
+  return f;
+}
 
 /** Dates are "YYYY-MM-DD"; formatting them at UTC midnight keeps the calendar day. */
 function utc(date: string): Date {
   return new Date(`${date}T00:00:00Z`);
 }
 
-function dateFormat(options: Intl.DateTimeFormatOptions): (date: string) => string {
-  const f = new Intl.DateTimeFormat(LOCALE, { timeZone: 'UTC', ...options });
-  return (date) => f.format(utc(date));
+export function formatDayMonth(date: string, lang: Lang = i18n.lang): string {
+  return forLocale(localeFor(lang)).dayMonth.format(utc(date));
 }
 
-export const formatDayMonth = dateFormat({ day: 'numeric', month: 'short' });
-export const formatLongDate = dateFormat({ weekday: 'long', day: 'numeric', month: 'long' });
-export const formatMonth = dateFormat({ month: 'long' });
-export const formatMonthShort = dateFormat({ month: 'short' });
-export const formatFullDate = dateFormat({ day: 'numeric', month: 'numeric', year: 'numeric' });
+export function formatLongDate(date: string, lang: Lang = i18n.lang): string {
+  return forLocale(localeFor(lang)).longDate.format(utc(date));
+}
 
-export function formatNumber(value: number): string {
-  return number.format(value);
+export function formatMonth(date: string, lang: Lang = i18n.lang): string {
+  return forLocale(localeFor(lang)).month.format(utc(date));
+}
+
+export function formatMonthShort(date: string, lang: Lang = i18n.lang): string {
+  return forLocale(localeFor(lang)).monthShort.format(utc(date));
+}
+
+export function formatFullDate(date: string, lang: Lang = i18n.lang): string {
+  return forLocale(localeFor(lang)).fullDate.format(utc(date));
+}
+
+export function formatNumber(value: number, lang: Lang = i18n.lang): string {
+  return forLocale(localeFor(lang)).number.format(value);
 }
 
 /** Body weight: always one decimal, so 61.0 and 61.3 line up. */
-export function formatKg(value: number): string {
-  return tenths.format(value);
+export function formatKg(value: number, lang: Lang = i18n.lang): string {
+  return forLocale(localeFor(lang)).tenths.format(value);
 }
 
 /** Signed change in kg with one decimal, without unit. */
-export function formatKgChange(change: number): string {
+export function formatKgChange(change: number, lang: Lang = i18n.lang): string {
   const rounded = Math.round(change * 10) / 10;
   const sign = rounded > 0 ? '+' : rounded < 0 ? '−' : '±';
-  return `${sign}${tenths.format(Math.abs(rounded))}`;
+  return `${sign}${forLocale(localeFor(lang)).tenths.format(Math.abs(rounded))}`;
 }
 
-export function formatWhole(value: number): string {
-  return whole.format(value);
+export function formatWhole(value: number, lang: Lang = i18n.lang): string {
+  return forLocale(localeFor(lang)).whole.format(value);
 }
 
-export function formatCompact(value: number): string {
-  return value < 10_000 ? whole.format(value) : compact.format(value);
+export function formatCompact(value: number, lang: Lang = i18n.lang): string {
+  const f = forLocale(localeFor(lang));
+  return value < 10_000 ? f.whole.format(value) : f.compact.format(value);
 }
 
-const UNIT_LABEL: Record<Unit, string> = { kg: 'kg', s: 's', reps: 'Wdh.' };
-
-export function unitLabel(unit: Unit): string {
-  return UNIT_LABEL[unit];
+export function unitLabel(unit: Unit, lang: Lang = i18n.lang): string {
+  return textsFor(lang).units[unit];
 }
 
-export function formatValue(value: number, unit: Unit): string {
-  return `${formatNumber(value)} ${UNIT_LABEL[unit]}`;
+export function formatValue(value: number, unit: Unit, lang: Lang = i18n.lang): string {
+  return `${formatNumber(value, lang)} ${unitLabel(unit, lang)}`;
 }
 
-export function formatChange(change: number, unit: Unit): string {
+export function formatChange(change: number, unit: Unit, lang: Lang = i18n.lang): string {
   const sign = change > 0 ? '+' : change < 0 ? '−' : '±';
-  return `${sign}${formatNumber(Math.abs(change))} ${UNIT_LABEL[unit]}`;
+  return `${sign}${formatNumber(Math.abs(change), lang)} ${unitLabel(unit, lang)}`;
 }
 
 /** Whole minutes, without unit. */
-export function formatMinutes(seconds: number): string {
-  return whole.format(Math.round(seconds / 60));
+export function formatMinutes(seconds: number, lang: Lang = i18n.lang): string {
+  return forLocale(localeFor(lang)).whole.format(Math.round(seconds / 60));
 }
 
-export function formatTimestamp(iso: string, timeZone: string): string {
+export function formatTimestamp(iso: string, timeZone: string, lang: Lang = i18n.lang): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat(LOCALE, {
+  return new Intl.DateTimeFormat(localeFor(lang), {
     timeZone,
     day: 'numeric',
     month: 'numeric',
@@ -80,6 +115,11 @@ export function formatTimestamp(iso: string, timeZone: string): string {
   }).format(date);
 }
 
-export function plural(count: number, one: string, many: string): string {
-  return `${formatWhole(count)} ${count === 1 ? one : many}`;
+export function plural(count: number, one: string, many: string, lang: Lang = i18n.lang): string {
+  return `${formatWhole(count, lang)} ${count === 1 ? one : many}`;
+}
+
+/** Replaces the German "pro Seite" suffix produced by pure model helpers when rendering in English. */
+export function localizeSets(text: string, lang: Lang = i18n.lang): string {
+  return lang === 'en' ? text.replace(' pro Seite', ` ${textsFor('en').common.perSide}`) : text;
 }

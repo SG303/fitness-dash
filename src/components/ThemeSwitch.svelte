@@ -1,14 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { i18n } from '../lib/i18n';
   import { applyTheme, loadTheme, onSystemChange, onThemeChange, saveTheme, type Theme } from '../lib/theme';
 
-  const OPTIONS: { value: Theme; label: string }[] = [
-    { value: 'system', label: 'System' },
-    { value: 'light', label: 'Hell' },
-    { value: 'dark', label: 'Dunkel' },
-  ];
+  const VALUES: Theme[] = ['system', 'light', 'dark'];
 
   let theme = $state<Theme>(loadTheme());
+  const t = $derived(i18n.t);
 
   function choose(value: Theme) {
     theme = value;
@@ -26,10 +24,10 @@
   });
 </script>
 
-<div class="switch" role="group" aria-label="Darstellung">
-  {#each OPTIONS as option (option.value)}
-    <button type="button" aria-pressed={theme === option.value} onclick={() => choose(option.value)}>
-      {option.label}
+<div class="switch" role="group" aria-label={t.theme.label}>
+  {#each VALUES as value (value)}
+    <button type="button" aria-pressed={theme === value} onclick={() => choose(value)}>
+      {t.theme[value]}
     </button>
   {/each}
 </div>

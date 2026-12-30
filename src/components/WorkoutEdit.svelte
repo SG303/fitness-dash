@@ -1,6 +1,7 @@
 <script lang="ts">
   import { timeIn, zonedIso } from '../lib/dates';
   import { record } from '../lib/device.svelte';
+  import { i18n } from '../lib/i18n';
   import { nameOf, type Model, type Workout } from '../lib/model';
   import { currentEntries, measurementOf, own } from '../lib/records';
   import { correctEntry, defaultSets, draftSetsOf, editSession, setsComplete, type DraftSet } from '../lib/training';
@@ -10,6 +11,7 @@
   /** Corrections of a past workout: exercises, start and end, retraction. Nothing is deleted. */
   let { workout, data, model }: { workout: Workout; data: RawData; model: Model } = $props();
 
+  const t = $derived(i18n.t);
   const session = $derived(own(data.sessions, workout.id));
   const tz = $derived(data.timezone);
   const entries = $derived([...workout.entries, ...workout.skipped].sort((a, b) => (a.plan_position ?? 99) - (b.plan_position ?? 99)));
@@ -44,12 +46,12 @@
       await task();
       message = done;
     } catch {
-      message = 'Nicht gespeichert: Der Gerätespeicher hat den Schritt abgelehnt.';
+      message = t.workoutEdit.saveFailed;
     }
   }
 
   function saveEntry(entry: RawEntry) {
-    void send(() => record([correctEntry(entry, data, sets, measurement(entry))]), 'Korrektur gespeichert.').then(() => (editing = null));
+    void send(() => record([correctEntry(entry, data, sets, measurement(entry))]), t.workoutEdit.savedCorrection).then(() => (editing = null));
   }
 
   function saveTimes() {
@@ -58,12 +60,12 @@
     let endedAt = end ? zonedIso(workout.date, end, tz) : null;
     // An end before the start went past midnight.
     if (startedAt && endedAt && endedAt < startedAt) endedAt = new Date(Date.parse(endedAt) + 86_400_000).toISOString();
-    void send(() => record([editSession(session, { started_at: startedAt, ended_at: endedAt }, new Date())]), 'Zeiten gespeichert.');
+    void send(() => record([editSession(session, { started_at: startedAt, ended_at: endedAt }, new Date())]), t.workoutEdit.savedTimes);
   }
 
   function retract() {
     if (!session) return;
-    void send(() => record([editSession(session, { status: 'retracted' }, new Date())]), 'Training zurückgezogen.');
+    void send(() => record([editSession(session, { status: 'retracted' }, new Date())]), t.workoutEdit.retracted);
   }
 </script>
 
@@ -77,38 +79,39 @@
           <div class="line">
             <span>{nameOf(model, entry.exercise_id)}</span>
             {#if editing !== entry.entry_id}
-              <button type="button" class="link" onclick={() => edit(entry)}>Ändern</button>
+              <button type="button" class="link" onclick={() => edit(entry)}>{t.common.change}</button>
             {/if}
           </div>
           {#if editing === entry.entry_id}
-            {@const m = measurement(entry)}
-            <SetsEditor {sets} measurement={m} label={entry.exercise_id} onchange={(next) => (sets = next)} />
+            <SetsEditor {sets} measurement={measurement(entry)} label={entry.exercise_id} onchange={(next) => (sets = next)} />
             <div class="actions">
-              <button type="button" class="quiet" disabled={!setsComplete(sets, m)} onclick={() => saveEntry(entry)}>Korrektur speichern</button>
-              <button type="button" class="link" onclick={() => (editing = null)}>Abbrechen</button>
+              <button type="button" class="quiet" disabled={!setsComplete(sets, measurement(entry))} onclick={() => saveEntry(entry)}>
+                {t.workoutEdit.saveCorrection}
+              </button>
+              <button type="button" class="link" onclick={() => (editing = null)}>{t.common.cancel}</button>
             </div>
           {/if}
         </li>
       {/each}
     </ul>
 
-    <div class="times" role="group" aria-label="Start und Ende">
-      <label>Start <input type="time" bind:value={start} /></label>
-      <label>Ende <input type="time" bind:value={end} /></label>
-      <button type="button" class="quiet" onclick={saveTimes}>Zeiten speichern</button>
+    <div class="times" role="group" aria-label={t.workoutEdit.timesLabel}>
+      <label>{t.workoutEdit.start} <input type="time" bind:value={start} /></label>
+      <label>{t.workoutEdit.end} <input type="time" bind:value={end} /></label>
+      <button type="button" class="quiet" onclick={saveTimes}>{t.workoutEdit.saveTimes}</button>
     </div>
 
     {#if confirmRetract}
-      <p>Das Training zählt danach nicht mehr. Es bleibt in der Datei, wird aber nirgends mehr gezeigt.</p>
+      <p>{t.workoutEdit.retractConfirm}</p>
       <div class="actions">
-        <button type="button" class="danger" onclick={retract}>Training zurückziehen</button>
-        <button type="button" class="link" onclick={() => (confirmRetract = false)}>Abbrechen</button>
+        <button type="button" class="danger" onclick={retract}>{t.workoutEdit.retractAction}</button>
+        <button type="button" class="link" onclick={() => (confirmRetract = false)}>{t.common.cancel}</button>
       </div>
     {:else}
-      <button type="button" class="link" onclick={() => (confirmRetract = true)}>Aus Versehen erfasst? Training zurückziehen</button>
+      <button type="button" class="link" onclick={() => (confirmRetract = true)}>{t.workoutEdit.retractPrompt}</button>
     {/if}
   {:else}
-    <p class="message">Dieses Training hat keine Sitzung in der Datei und lässt sich nicht bearbeiten.</p>
+    <p class="message">{t.workoutEdit.noSession}</p>
   {/if}
 </div>
 
@@ -118,14 +121,14 @@
     gap: 0.75rem;
     margin-top: 0.75rem;
     padding: 0.75rem 1rem 1rem;
-    border-radius: 12px;
+    border-radius: var(--radius-m);
     background: var(--bg);
-    font-size: var(--step--1);
+    font-size: var(--text-s);
   }
 
   .rows li {
     padding: 0.35rem 0;
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid var(--line);
   }
 
   .line {
@@ -133,7 +136,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    font-size: var(--step-0);
+    font-size: var(--text-m);
   }
 
   .times {
@@ -146,18 +149,18 @@
   .times label {
     display: grid;
     gap: 0.2rem;
-    color: var(--ink-2);
+    color: var(--soft);
   }
 
   input {
-    min-height: 2.75rem;
+    min-height: var(--control);
     padding: 0 0.5rem;
-    border: 1px solid var(--rule);
-    border-radius: 8px;
-    background: var(--raised);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-s);
+    background: var(--surface);
     color: var(--ink);
     font: inherit;
-    font-size: var(--step-0);
+    font-size: var(--text-m);
   }
 
   .actions {
@@ -168,10 +171,10 @@
   }
 
   button {
-    min-height: 2.75rem;
+    min-height: var(--control);
     padding: 0 1rem;
-    border-radius: 999px;
-    font-weight: 650;
+    border-radius: var(--radius-m);
+    font-weight: 600;
     cursor: pointer;
   }
 
@@ -180,14 +183,14 @@
   }
 
   .quiet {
-    border: 1px solid var(--rule);
-    background: var(--raised);
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
   }
 
   .danger {
-    border: 1px solid var(--warn);
+    border: 1px solid var(--critical);
     background: transparent;
-    color: var(--warn);
+    color: var(--critical);
   }
 
   .link {
@@ -195,14 +198,14 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--ink-2);
+    color: var(--soft);
     font-weight: 500;
     text-decoration: underline;
-    text-decoration-color: var(--rule);
-    text-underline-offset: 3px;
+    text-decoration-color: var(--soft);
+    text-underline-offset: 4px;
   }
 
   .message {
-    color: var(--ink-2);
+    color: var(--soft);
   }
 </style>

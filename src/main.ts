@@ -3,9 +3,11 @@ import './styles/tokens.css';
 import './app.css';
 import { mount } from 'svelte';
 import App from './App.svelte';
+import { applyLang, i18n } from './lib/i18n';
 import { applyTheme, loadTheme } from './lib/theme';
 
 applyTheme(loadTheme());
+applyLang(i18n.lang);
 
 mount(App, { target: document.getElementById('app')! });
 

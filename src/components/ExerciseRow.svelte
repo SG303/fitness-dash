@@ -1,40 +1,42 @@
 <script lang="ts">
   import { slide } from 'svelte/transition';
-  import { formatChange, formatDayMonth, formatFullDate, formatNumber, formatValue, unitLabel } from '../lib/format';
+  import { formatChange, formatDayMonth, formatFullDate, formatNumber, formatValue, localizeSets, unitLabel } from '../lib/format';
+  import { i18n } from '../lib/i18n';
   import { STALL_SESSIONS, type Exercise } from '../lib/model';
   import ExerciseChart from './ExerciseChart.svelte';
   import Sparkline from './Sparkline.svelte';
 
   let { exercise }: { exercise: Exercise } = $props();
   let open = $state(false);
+  const t = $derived(i18n.t);
 
   const first = $derived(exercise.points[0]);
   const progress = $derived(
     exercise.points.length > 1
-      ? `${formatChange(exercise.change, exercise.unit)} seit ${formatDayMonth(first.date)}`
-      : `Erstes Training am ${formatDayMonth(first.date)}`,
+      ? t.exercises.since(formatChange(exercise.change, exercise.unit, i18n.lang), formatDayMonth(first.date, i18n.lang))
+      : t.exercises.firstOn(formatDayMonth(first.date, i18n.lang)),
   );
   const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 </script>
 
-<li class="row" class:open>
+<li class={['row', open && 'open']}>
   <button type="button" class="summary" aria-expanded={open} aria-controls="detail-{exercise.id}" onclick={() => (open = !open)}>
     <span class="text">
       <span class="name">{exercise.name}</span>
-      <span class="meta">{exercise.latest.sets}, {progress}</span>
+      <span class="meta">{localizeSets(exercise.latest.sets, i18n.lang)}, {progress}</span>
       {#if exercise.latest.record || exercise.stalled}
         <span class="tags">
           {#if exercise.latest.record}
-            <span class="tag"><span class="icon up" aria-hidden="true">▲</span>Neuer Rekord</span>
+            <span class="tag"><span class="icon up" aria-hidden="true">▲</span>{t.exercises.newRecord}</span>
           {/if}
           {#if exercise.stalled}
-            <span class="tag"><span class="icon flat" aria-hidden="true">=</span>Keine Steigerung seit {STALL_SESSIONS} Trainings</span>
+            <span class="tag"><span class="icon flat" aria-hidden="true">=</span>{t.exercises.stalled(STALL_SESSIONS)}</span>
           {/if}
         </span>
       {/if}
     </span>
     <Sparkline points={exercise.points} />
-    <span class="value figure">{formatNumber(exercise.latest.value)}<span class="unit">{unitLabel(exercise.unit)}</span></span>
+    <span class="value figure">{formatNumber(exercise.latest.value, i18n.lang)}<span class="unit">{unitLabel(exercise.unit, i18n.lang)}</span></span>
   </button>
 
   {#if open}
@@ -44,22 +46,26 @@
       {/if}
       {#if exercise.points.length > 1}
         <ExerciseChart {exercise} />
-        <p class="hint">Dunkle Punkte markieren einen neuen Rekord.</p>
+        <p class="hint">{t.exercises.recordHint}</p>
       {:else}
-        <p class="hint">Ab dem zweiten Training siehst du hier den Verlauf.</p>
+        <p class="hint">{t.exercises.secondWorkoutHint}</p>
       {/if}
       <details class="table-toggle">
-        <summary>Alle {exercise.points.length} Trainings als Tabelle</summary>
+        <summary>{t.exercises.allAsTable(exercise.points.length)}</summary>
         <table class="data-table">
           <thead>
-            <tr><th>Datum</th><th>Sätze</th><th class="num">Bestwert</th></tr>
+            <tr>
+              <th>{t.exercises.colDate}</th>
+              <th>{t.exercises.colSets}</th>
+              <th class="num">{t.exercises.colBest}</th>
+            </tr>
           </thead>
           <tbody>
             {#each [...exercise.points].reverse() as p (p.workoutId)}
               <tr>
-                <td>{formatFullDate(p.date)}</td>
-                <td>{p.sets}</td>
-                <td class="num">{p.record ? '▲ ' : ''}{formatValue(p.value, exercise.unit)}</td>
+                <td>{formatFullDate(p.date, i18n.lang)}</td>
+                <td>{localizeSets(p.sets, i18n.lang)}</td>
+                <td class="num">{p.record ? '▲ ' : ''}{formatValue(p.value, exercise.unit, i18n.lang)}</td>
               </tr>
             {/each}
           </tbody>
@@ -71,11 +77,11 @@
 
 <style>
   .row {
-    border-top: 1px solid var(--rule);
+    border-top: 1px solid var(--line);
   }
 
   .row:last-child {
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid var(--line);
   }
 
   .summary {
@@ -98,13 +104,13 @@
   }
 
   .name {
-    font-weight: 600;
+    font-weight: 500;
     line-height: 1.3;
   }
 
   .meta {
-    color: var(--ink-2);
-    font-size: var(--step--1);
+    color: var(--soft);
+    font-size: var(--text-s);
   }
 
   .tags {
@@ -112,66 +118,59 @@
     flex-wrap: wrap;
     gap: 0.25rem 0.75rem;
     margin-top: 0.2rem;
-    font-size: var(--step--1);
+    font-size: var(--text-s);
   }
 
   .tag {
     display: inline-flex;
     align-items: baseline;
-    gap: 0.3rem;
-    color: var(--ink-2);
+    gap: 0.25rem;
+    color: var(--soft);
   }
 
   .icon {
-    font-weight: 800;
-    font-size: 0.85em;
+    font-size: 0.75em;
+    font-weight: 700;
   }
 
-  .icon.up {
-    color: var(--green);
+  .up {
+    color: var(--accent);
   }
 
-  .icon.flat {
+  .flat {
     color: var(--warn);
   }
 
   .value {
-    font-size: var(--step-3);
+    font-size: var(--text-h2);
     line-height: 1;
     text-align: right;
     white-space: nowrap;
   }
 
   .unit {
-    margin-left: 0.12em;
-    font-size: 0.45em;
-    font-stretch: 100%;
-    font-weight: 600;
-    color: var(--ink-2);
-  }
-
-  .open .summary {
-    padding-bottom: 0.5rem;
+    margin-left: 0.15em;
+    color: var(--soft);
+    font-size: 0.6em;
+    font-weight: 500;
   }
 
   .detail {
-    margin: 0 calc(-1 * min(var(--gutter), 1rem)) 1rem;
-    padding: 1rem min(var(--gutter), 1rem) 0.75rem;
-    border-radius: 10px;
-    background: var(--raised);
+    padding-bottom: 1.25rem;
   }
 
   .note {
-    margin-bottom: 1rem;
+    margin-bottom: 0.75rem;
     padding: 0.35rem 0.6rem;
-    border-left: 2px solid var(--green);
-    background: var(--raised);
-    font-size: var(--step--1);
+    border-left: 2px solid var(--accent);
+    background: var(--surface);
+    color: var(--soft);
+    font-size: var(--text-s);
   }
 
   .hint {
-    margin-top: 0.25rem;
-    color: var(--ink-3);
-    font-size: var(--step--1);
+    margin-top: 0.5rem;
+    color: var(--soft);
+    font-size: var(--text-s);
   }
 </style>

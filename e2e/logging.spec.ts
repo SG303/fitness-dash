@@ -12,12 +12,12 @@ const server = async (page: Page): Promise<File> => (await page.request.get('/da
 /** Opens the app and waits until the log service switched logging on. */
 async function openApp(page: Page) {
   await page.goto('/');
-  await expect(page.getByRole('button', { name: /^Training [A-Z] (starten|fortsetzen)$|^Training starten$/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Training [A-Z] (starten|fortsetzen)$/ })).toBeVisible();
 }
 
 async function start(page: Page): Promise<Set<string>> {
   const before = new Set(Object.keys((await server(page)).sessions));
-  await page.getByRole('button', { name: 'Training starten' }).click();
+  await page.getByRole('button', { name: /^Training [A-Z] starten$/ }).click();
   await expect(page).toHaveURL(/#training$/);
   return before;
 }
@@ -39,11 +39,11 @@ test('logs a workout: start, finish and skip exercises, end', async ({ page }) =
   const exercises = page.getByRole('listitem').filter({ has: page.getByRole('heading', { level: 2 }) });
   await exercises.nth(0).getByRole('button', { name: 'Erledigt' }).click();
   await exercises.nth(1).getByRole('button', { name: 'Auslassen' }).click();
-  await expect(page.getByText('2 von 7 Übungen erfasst')).toBeVisible();
+  await expect(page.getByLabel('2 von 7 Übungen erfasst').first()).toBeVisible();
   await page.getByRole('button', { name: 'Training beenden' }).click();
   await page.getByRole('button', { name: 'Training beenden' }).click();
   await expect(page).not.toHaveURL(/#training/);
-  await expect(page.getByText(/^Heute: Training [A-Z]\.$/)).toBeVisible();
+  await expect(page.getByText(/Heute: Training [A-Z]/)).toBeVisible();
 
   const id = await newSession(page, before);
   await expect(async () => {
@@ -70,7 +70,7 @@ test('logs offline and sends every record exactly once when back online', async 
   await page.getByRole('button', { name: 'Training beenden' }).click();
   await expect(unsent(page)).toHaveText('4 Einträge nicht gesendet');
   // The workout shows on the device before the server has it.
-  await expect(page.getByText(/^Heute: Training [A-Z]\.$/)).toBeVisible();
+  await expect(page.getByText(/Heute: Training [A-Z]/)).toBeVisible();
 
   await context.setOffline(false);
   await expect(unsent(page)).toBeHidden({ timeout: 15_000 });
@@ -86,15 +86,15 @@ test('continues a workout after a reload', async ({ page }) => {
   await start(page);
   const exercises = page.getByRole('listitem').filter({ has: page.getByRole('heading', { level: 2 }) });
   await exercises.nth(0).getByRole('button', { name: 'Erledigt' }).click();
-  await expect(page.getByText('1 von 7 Übungen erfasst')).toBeVisible();
+  await expect(page.getByLabel('1 von 7 Übungen erfasst').first()).toBeVisible();
   await page.reload();
-  await expect(page.getByText('1 von 7 Übungen erfasst')).toBeVisible();
+  await expect(page.getByLabel('1 von 7 Übungen erfasst').first()).toBeVisible();
   await page.goto('/');
   await expect(page.getByRole('button', { name: /^Training [A-Z] fortsetzen$/ })).toBeVisible();
   await page.getByRole('button', { name: /fortsetzen$/ }).click();
   await page.getByRole('button', { name: /Training verwerfen/ }).click();
   await page.getByRole('button', { name: 'Training verwerfen' }).click();
-  await expect(page.getByRole('button', { name: 'Training starten' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Training [A-Z] starten$/ })).toBeVisible();
 });
 
 test('adds an extra exercise without changing the plan', async ({ page }) => {
@@ -130,8 +130,13 @@ test('exports a valid file with a device backup', async ({ page }) => {
   expect(file.device_backup).toMatchObject({ rejected: [], draft: null });
 });
 
-test('navigates via the tab bar and hides it during an active workout', async ({ page }) => {
+test('expands calendar on the calm start page, navigates tabs, and hides nav during workout', async ({ page }) => {
   await openApp(page);
+  const calBtn = page.getByRole('button', { name: /Kalender & Tagesdetails/ });
+  await calBtn.click();
+  await expect(page.getByRole('group', { name: /Trainingstage der letzten/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Bearbeiten' }).first()).toBeVisible();
+
   const nav = page.getByRole('navigation', { name: 'Navigation' });
   await expect(nav).toBeVisible();
   await nav.getByRole('link', { name: 'Muskeln' }).click();
@@ -143,4 +148,18 @@ test('navigates via the tab bar and hides it during an active workout', async ({
   await nav.getByRole('link', { name: 'Start' }).click();
   await start(page);
   await expect(nav).toBeHidden();
+});
+
+test('switches language to English and keeps it after reload', async ({ page }) => {
+  await openApp(page);
+  await page.getByRole('navigation', { name: 'Navigation' }).getByRole('link', { name: 'Mehr' }).click();
+  await page.getByRole('button', { name: 'English' }).click();
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en-CH');
+
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Navigation' }).getByRole('link', { name: 'Home' }).click();
+  await expect(page.getByRole('button', { name: /^Start workout [A-Z]$/ })).toBeVisible();
+  await expect(page.getByText(/weeks in a row|week in a row/)).toBeVisible();
 });

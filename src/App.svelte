@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import {
-    ArrowLeft,
     ClipboardList,
     Ellipsis,
     House,
@@ -15,27 +14,22 @@
   import pkg from '../package.json';
   import { todayIn } from './lib/dates';
   import { HttpStatusError, checkHealth, device, exportText, init, record, refresh, sync, watch } from './lib/device.svelte';
-  import { formatTimestamp, plural } from './lib/format';
+  import { formatTimestamp } from './lib/format';
+  import { i18n } from './lib/i18n';
   import { DataError, buildModel, buildWeight, nameOf, parseData, parseWeightData, type Model, type WeightModel } from './lib/model';
   import { applyTheme, loadTheme, onSystemChange, onThemeChange, saveTheme, type Theme } from './lib/theme';
   import { isStale, startWorkout, storeDerivedPlans } from './lib/training';
   import type { RawData } from './lib/types';
-  import Activity from './components/Activity.svelte';
   import DataTools from './components/DataTools.svelte';
   import DeviceAlerts from './components/DeviceAlerts.svelte';
-  import ExerciseList from './components/ExerciseList.svelte';
   import Logo from './components/Logo.svelte';
   import MorePage from './components/MorePage.svelte';
   import MuscleMap from './components/MuscleMap.svelte';
-  import MuscleTeaser from './components/MuscleTeaser.svelte';
-  import NextWorkout from './components/NextWorkout.svelte';
   import PlanEditor from './components/PlanEditor.svelte';
   import StalePrompt from './components/StalePrompt.svelte';
-  import Stats from './components/Stats.svelte';
+  import StartPage from './components/StartPage.svelte';
   import TrainingPage from './components/TrainingPage.svelte';
-  import WeeklyVolume from './components/WeeklyVolume.svelte';
   import WeightPage from './components/WeightPage.svelte';
-  import WeightTeaser from './components/WeightTeaser.svelte';
 
   const VERSION = pkg.version;
   const TIMEOUT_MS = 8000;
@@ -60,14 +54,6 @@
     [MORE_HASH]: 'more',
   };
   const pageFor = (hash: string): Page => HASHES[hash] ?? 'home';
-  const TITLES: Record<Page, string> = {
-    home: 'Fitness-Dash',
-    map: 'Muskelkarte – Fitness-Dash',
-    weight: 'Gewicht – Fitness-Dash',
-    training: 'Training – Fitness-Dash',
-    plans: 'Pläne – Fitness-Dash',
-    more: 'Einstellungen – Fitness-Dash',
-  };
   const FOCUS: Record<Page, string> = {
     home: '#inhalt',
     map: '#map-title',
@@ -77,11 +63,6 @@
     more: '#more-title',
   };
   const THEME_ORDER: Theme[] = ['system', 'light', 'dark'];
-  const THEME_LABEL: Record<Theme, string> = {
-    system: 'Darstellung: System (wechseln)',
-    light: 'Darstellung: Hell (wechseln)',
-    dark: 'Darstellung: Dunkel (wechseln)',
-  };
 
   let model = $state.raw<Model | null>(null);
   let data = $state.raw<RawData | null>(null);
@@ -101,6 +82,8 @@
   /** Opened from the start page in this session: "Zurück" can then go back in the history. */
   let openedFromHome = false;
   let homeScroll = 0;
+
+  const t = $derived(i18n.t);
 
   async function route() {
     const next = pageFor(location.hash);
@@ -126,11 +109,6 @@
     }
   }
 
-  function back(event: MouseEvent) {
-    event.preventDefault();
-    goHome();
-  }
-
   function open(hash: string) {
     location.hash = hash;
   }
@@ -148,21 +126,21 @@
   const focusMode = $derived(page === 'training' || editingWorkout);
   const startAction = $derived(
     device.draft
-      ? { label: `Training ${device.draft.session.plan} fortsetzen`, onclick: () => open(TRAINING_HASH) }
-      : canLog
-        ? { label: 'Training starten', onclick: start }
+      ? { label: t.start.continuePlan(device.draft.session.plan ?? ''), onclick: () => open(TRAINING_HASH) }
+      : canLog && model?.next
+        ? { label: t.start.startPlan(model.next.plan), onclick: start }
         : null,
   );
 
   const navItems = $derived([
-    { id: 'home' as Page, href: HOME_HASH, label: 'Start', mobile: 'Start', icon: House },
-    { id: 'map' as Page, href: MAP_HASH, label: 'Muskelkarte', mobile: 'Muskeln', icon: PersonStanding },
-    ...(hasWeight ? [{ id: 'weight' as Page, href: WEIGHT_HASH, label: 'Gewicht', mobile: 'Gewicht', icon: Scale }] : []),
-    ...(canLog ? [{ id: 'plans' as Page, href: PLANS_HASH, label: 'Pläne', mobile: 'Pläne', icon: ClipboardList }] : []),
+    { id: 'home' as Page, href: HOME_HASH, label: t.nav.start, mobile: t.nav.start, icon: House },
+    { id: 'map' as Page, href: MAP_HASH, label: t.nav.muscles, mobile: t.nav.musclesShort, icon: PersonStanding },
+    ...(hasWeight ? [{ id: 'weight' as Page, href: WEIGHT_HASH, label: t.nav.weight, mobile: t.nav.weight, icon: Scale }] : []),
+    ...(canLog ? [{ id: 'plans' as Page, href: PLANS_HASH, label: t.nav.plans, mobile: t.nav.plans, icon: ClipboardList }] : []),
   ]);
 
   $effect(() => {
-    document.title = TITLES[page];
+    document.title = t.titles[page];
   });
 
   // The view follows the device store: confirmed file plus unsent records.
@@ -172,7 +150,7 @@
     try {
       show(view);
     } catch (e) {
-      error = e instanceof DataError ? e.message : 'trainingsdaten.json ist kein gültiges JSON.';
+      error = e instanceof DataError ? e.message : i18n.t.errors.invalidJsonShort;
     }
   });
 
@@ -246,15 +224,15 @@
       void sync();
     } catch (e) {
       if (e instanceof HttpStatusError && e.status === 404) {
-        error = 'trainingsdaten.json wurde nicht gefunden (HTTP 404). Prüfe DATA_DIR in der .env-Datei.';
+        error = i18n.t.errors.dataNotFound;
       } else if (e instanceof SyntaxError) {
-        error = 'trainingsdaten.json ist kein gültiges JSON. Lade in ein paar Sekunden neu.';
+        error = i18n.t.errors.invalidJson;
       } else if (e instanceof DataError) {
         error = e.message;
       } else if (device.storeError) {
         error = device.storeError;
       } else {
-        error = 'Keine Verbindung zum Server. Prüfe Internet und Tailscale.';
+        error = i18n.t.errors.noConnection;
       }
     } finally {
       loading = false;
@@ -272,7 +250,7 @@
         startFailed = null;
         open(TRAINING_HASH);
       })
-      .catch(() => (startFailed = 'Training nicht gestartet: Der Gerätespeicher hat den Schritt abgelehnt.'));
+      .catch(() => (startFailed = i18n.t.errors.startFailed));
   }
 
   function download() {
@@ -335,16 +313,16 @@
   });
 </script>
 
-<a class="skip" href="#inhalt">Zum Inhalt springen</a>
+<a class="skip" href="#inhalt">{t.skipToContent}</a>
 
 <div class={['app', focusMode && 'bare']}>
   {#if !focusMode}
-    <aside class="side" aria-label="Navigation">
+    <aside class="side" aria-label={t.nav.label}>
       <a class="brand" href={HOME_HASH} onclick={(e) => { if (page === 'home') e.preventDefault(); }}>
         <Logo size={26} />
-        <span>Fitness-Dash</span>
+        <span>{t.appName}</span>
       </a>
-      <nav class="side-nav" aria-label="Bereiche">
+      <nav class="side-nav" aria-label={t.nav.sections}>
         {#each navItems as item (item.id)}
           <a href={item.href} aria-current={page === item.id ? 'page' : undefined}>
             <item.icon size={18} strokeWidth={1.75} aria-hidden="true" />
@@ -353,12 +331,18 @@
         {/each}
         <a href={MORE_HASH} class="bottom" aria-current={page === 'more' ? 'page' : undefined}>
           <Settings2 size={18} strokeWidth={1.75} aria-hidden="true" />
-          <span>Einstellungen</span>
+          <span>{t.nav.settings}</span>
         </a>
       </nav>
       <div class="side-foot">
         <span>v{VERSION}</span>
-        <button type="button" class="theme-btn" onclick={cycleTheme} aria-label={THEME_LABEL[theme]} title={THEME_LABEL[theme]}>
+        <button
+          type="button"
+          class="theme-btn"
+          onclick={cycleTheme}
+          aria-label={t.theme.toggleTitle[theme]}
+          title={t.theme.toggleTitle[theme]}
+        >
           {#if theme === 'light'}
             <Sun size={17} strokeWidth={1.75} aria-hidden="true" />
           {:else if theme === 'dark'}
@@ -372,29 +356,17 @@
   {/if}
 
   <main id="inhalt" tabindex="-1" class={['page', loading && model && 'stale']}>
-    {#if page === 'training'}
-      <div class="topbar">
-        <a class="back" href={HOME_HASH} onclick={back}>
-          <ArrowLeft size={18} strokeWidth={1.75} aria-hidden="true" />
-          <span>Zurück</span>
-        </a>
-        {#if device.outbox.length > 0}
-          <button type="button" class="unsent" onclick={() => sync()} title={device.sendError ?? 'Jetzt senden'}>
-            {device.syncing ? 'Sendet …' : `${plural(device.outbox.length, 'Eintrag', 'Einträge')} nicht gesendet`}
-          </button>
-        {/if}
-      </div>
-    {:else}
+    {#if page !== 'training'}
       <div class={['topbar', page !== 'home' && device.outbox.length === 0 && 'mobile-brand-only']}>
         {#if page === 'home'}
           <span class="brand mobile-only">
             <Logo size={26} />
-            <span>Fitness-Dash</span>
+            <span>{t.appName}</span>
           </span>
         {/if}
         {#if device.outbox.length > 0}
-          <button type="button" class="unsent" onclick={() => sync()} title={device.sendError ?? 'Jetzt senden'}>
-            {device.syncing ? 'Sendet …' : `${plural(device.outbox.length, 'Eintrag', 'Einträge')} nicht gesendet`}
+          <button type="button" class="unsent" onclick={() => sync()} title={device.sendError ?? t.common.sendNow}>
+            {device.syncing ? t.common.sending : t.common.unsent(device.outbox.length)}
           </button>
         {/if}
       </div>
@@ -423,7 +395,7 @@
       <PlanEditor {data} {model} />
     {:else if model && data}
       {#if error}
-        <p class="banner" role="status">{error} Angezeigt wird der zuletzt geladene Stand.</p>
+        <p class="banner" role="status">{t.start.staleBanner(error)}</p>
       {/if}
       {#if startFailed}
         <p class="banner" role="alert">{startFailed}</p>
@@ -433,45 +405,33 @@
         <MuscleMap {model} />
       {:else}
         {#if page === 'training'}
-          <p class="banner" role="status">Gerade läuft kein Training. Starte eines beim nächsten Training unten.</p>
+          <p class="banner" role="status">{t.start.noTrainingRunning}</p>
         {/if}
-        <Activity {model} {data} canEdit={canLog} oneditChange={(open) => (editingWorkout = open)}>
-          {#if model.workouts.length > 0}
-            <Stats {model} />
-            <MuscleTeaser {model} href={MAP_HASH} />
-            {#if hasWeight && weight}
-              <WeightTeaser {weight} href={WEIGHT_HASH} />
-            {/if}
-          {/if}
-          {#if model.next && (model.workouts.length > 0 || startAction)}
-            <NextWorkout next={model.next} action={startAction} />
-          {/if}
-        </Activity>
-
-        {#if model.workouts.length > 0}
-          <WeeklyVolume weeks={model.weeks} />
-          <ExerciseList exercises={model.exercises} />
-        {:else}
-          <p class="empty">Sobald das erste Training erfasst ist, erscheinen hier Kennzahlen, Gewichte und Verlauf.</p>
-          {#if hasWeight && weight}
-            <WeightTeaser {weight} href={WEIGHT_HASH} />
-          {/if}
-        {/if}
+        <StartPage
+          {model}
+          {data}
+          {weight}
+          {canLog}
+          action={startAction}
+          mapHref={MAP_HASH}
+          weightHref={WEIGHT_HASH}
+          oneditChange={(open) => (editingWorkout = open)}
+        />
       {/if}
 
       <footer class="footer">
-        <p>Datenstand {formatTimestamp(model.updatedAt, model.timeZone)}</p>
+        <p>{t.start.updatedAt(formatTimestamp(model.updatedAt, model.timeZone))}</p>
         <button type="button" class="reload" onclick={load} disabled={loading}>
-          {loading ? 'Lädt …' : 'Neu laden'}
+          {loading ? t.common.loading : t.common.reload}
         </button>
       </footer>
     {:else if error}
       <section class="failure" role="alert">
-        <h1 class="failure-title">Keine Trainingsdaten</h1>
+        <h1 class="failure-title">{t.start.noDataTitle}</h1>
         <p>{error}</p>
-        <button type="button" class="reload" onclick={load} disabled={loading}>Erneut versuchen</button>
+        <button type="button" class="reload" onclick={load} disabled={loading}>{t.common.retry}</button>
         {#if hasWeight}
-          <a class="nav-link" href={WEIGHT_HASH}>Gewicht ansehen</a>
+          <a class="nav-link" href={WEIGHT_HASH}>{t.start.viewWeight}</a>
         {/if}
         {#if device.hasLocalData}
           <DataTools onexport={download} />
@@ -482,7 +442,7 @@
 </div>
 
 {#if !focusMode}
-  <nav class="tabs" aria-label="Navigation">
+  <nav class="tabs" aria-label={t.nav.label}>
     {#each navItems as item (item.id)}
       <a href={item.href} aria-current={page === item.id ? 'page' : undefined}>
         <item.icon size={20} strokeWidth={1.75} aria-hidden="true" />
@@ -491,7 +451,7 @@
     {/each}
     <a href={MORE_HASH} aria-current={page === 'more' ? 'page' : undefined}>
       <Ellipsis size={20} strokeWidth={1.75} aria-hidden="true" />
-      <span>Mehr</span>
+      <span>{t.nav.more}</span>
     </a>
   </nav>
 {/if}
@@ -524,7 +484,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    margin-bottom: 1rem;
+    margin-bottom: 0.75rem;
   }
 
   .topbar.mobile-brand-only {
@@ -540,21 +500,6 @@
     font-weight: 600;
     letter-spacing: -0.03em;
     text-decoration: none;
-  }
-
-  .back {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    min-height: var(--control);
-    color: var(--soft);
-    font-size: var(--text-s);
-    font-weight: 500;
-    text-decoration: none;
-  }
-
-  .back:hover {
-    color: var(--ink);
   }
 
   .unsent {
@@ -574,8 +519,7 @@
     opacity: 0.6;
   }
 
-  .banner,
-  .empty {
+  .banner {
     margin: 1.5rem 0;
     padding: 0.75rem 1rem;
     border-left: 3px solid var(--warn);
@@ -583,10 +527,6 @@
     background: var(--surface);
     color: var(--soft);
     font-size: var(--text-s);
-  }
-
-  .empty {
-    border-left-color: var(--accent);
   }
 
   .footer {
