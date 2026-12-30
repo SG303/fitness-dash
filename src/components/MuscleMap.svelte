@@ -401,7 +401,7 @@
   }
 
   tr.on .row-button {
-    box-shadow: inset 3px 0 0 var(--ink);
+    box-shadow: inset 3px 0 0 var(--accent);
   }
 
   .bar-cell {

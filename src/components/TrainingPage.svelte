@@ -295,8 +295,8 @@
   }
 
   .done .mark {
-    background: var(--green);
-    color: var(--raised);
+    background: var(--accent);
+    color: var(--accent-on);
   }
 
   .skipped .mark {
@@ -357,11 +357,11 @@
   }
 
   button {
-    min-height: 2.75rem;
-    padding: 0 0.95rem;
-    border-radius: 999px;
-    font-size: var(--step--1);
-    font-weight: 650;
+    min-height: var(--control);
+    padding: 0 1rem;
+    border-radius: var(--radius-m);
+    font-size: var(--text-s);
+    font-weight: 600;
     cursor: pointer;
   }
 
@@ -372,9 +372,9 @@
 
   .primary {
     border: 0;
-    background: var(--green);
-    color: var(--raised);
-    font-size: var(--step-0);
+    background: var(--fill);
+    color: var(--fill-on);
+    font-size: var(--text-m);
     padding: 0 1.25rem;
   }
 
@@ -384,18 +384,18 @@
   }
 
   .quiet {
-    border: 1px solid var(--rule);
+    border: 1px solid var(--line-strong);
     background: transparent;
   }
 
   .quiet:hover:not(:disabled) {
-    border-color: var(--ink-3);
+    border-color: var(--ink);
   }
 
   .danger {
-    border: 1px solid var(--warn);
+    border: 1px solid var(--critical);
     background: transparent;
-    color: var(--warn);
+    color: var(--critical);
   }
 
   .link {

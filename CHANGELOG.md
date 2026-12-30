@@ -6,6 +6,26 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-30
+
+### Added
+
+- Shared SG303 navigation: bottom tab bar on phones (`Start`, `Muskeln`,
+  `Gewicht` when available, `Pläne`, `Mehr`) and sticky sidebar on wide screens
+  (≥ 900 px) with logo, version and theme toggle. Navigation hides during an
+  active workout (`#training`, `Esc` returns on PC) and while editing a past
+  workout.
+- Settings page at `#mehr` gathering theme selection (`System`, `Hell`,
+  `Dunkel`), JSON export/import, Withings link and data refresh.
+
+### Changed
+
+- Replaced Archivo with JetBrains Mono (`@fontsource-variable/jetbrains-mono`),
+  adopted the shared SG303 graphite design tokens (`src/styles/tokens.css`,
+  green accent, near-black/near-white primary buttons, Lucide icons) and
+  harmonised the muscle map body figure colours with the graphite background
+  while keeping the five green load steps.
+
 ## [1.1.0] - 2026-12-30
 
 ### Added
@@ -148,7 +168,8 @@ project uses [Semantic Versioning](https://semver.org/).
 - The app is now called "Fitness-Dash" (headline, browser tab and installed
   app).
 
-[Unreleased]: https://github.com/SG303/fitness-dash/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/SG303/fitness-dash/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/SG303/fitness-dash/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/SG303/fitness-dash/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/SG303/fitness-dash/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/SG303/fitness-dash/compare/v0.5.0...v1.0.0

@@ -75,17 +75,17 @@
   }
 
   button {
-    min-height: 2.75rem;
+    min-height: var(--control);
     padding: 0 1.1rem;
-    border-radius: 999px;
-    font-weight: 650;
+    border-radius: var(--radius-m);
+    font-weight: 600;
     cursor: pointer;
   }
 
   .primary {
     border: 0;
-    background: var(--green);
-    color: var(--raised);
+    background: var(--fill);
+    color: var(--fill-on);
   }
 
   .link {

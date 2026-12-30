@@ -10,10 +10,23 @@
     canEdit = false,
     date,
     onpick,
-  }: { model: Model; data: RawData; canEdit?: boolean; date: string; onpick: (date: string) => void } = $props();
+    oneditChange,
+  }: {
+    model: Model;
+    data: RawData;
+    canEdit?: boolean;
+    date: string;
+    onpick: (date: string) => void;
+    oneditChange?: (editing: boolean) => void;
+  } = $props();
 
   /** The workout whose corrections are open. */
   let editing = $state<string | null>(null);
+
+  $effect(() => {
+    oneditChange?.(editing !== null);
+    return () => oneditChange?.(false);
+  });
 
   const dates = $derived([...model.workoutsByDate.keys()]);
   const index = $derived(dates.indexOf(date));

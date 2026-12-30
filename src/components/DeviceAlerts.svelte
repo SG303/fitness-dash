@@ -94,13 +94,13 @@
   }
 
   button {
-    min-height: 2.5rem;
+    min-height: var(--control);
     padding: 0 1rem;
-    border: 1px solid var(--rule);
-    border-radius: 999px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-m);
     background: transparent;
-    font-size: var(--step--1);
-    font-weight: 650;
+    font-size: var(--text-s);
+    font-weight: 600;
     cursor: pointer;
   }
 

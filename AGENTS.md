@@ -79,10 +79,12 @@ the GitHub release with the CHANGELOG section as notes.
   long go in `EXERCISE_NAMES`. Hermes and `trainingsdaten.json` know
   nothing about muscles.
 - Navigation has no router: the muscle map is the page at `#muskelkarte`,
-  the weight the page at `#gewicht`, the active workout `#training` and the
-  plan editor `#plaene` (`App.svelte` switches on the hash). Keep them in the
-  main bundle, no lazy chunk, so the service worker caches them for offline
-  use.
+  the weight the page at `#gewicht`, the active workout `#training`, the
+  plan editor `#plaene` and settings `#mehr` (`App.svelte` switches on the
+  hash). Phone (< 900 px) uses a bottom tab bar and PC (≥ 900 px) a left
+  sidebar; both hide during focused views (`#training` and workout edits,
+  `Esc` returns on PC). Keep all pages in the main bundle, no lazy chunk, so
+  the service worker caches them for offline use.
 - Logging is local-first. `src/lib/training.ts` (draft, records of a
   workout, plan edits, export) and `src/lib/sync.ts` (replace rule, batches,
   recovery) are pure and tested in `training.test.ts`; `src/lib/store.ts`
@@ -137,8 +139,11 @@ the GitHub release with the CHANGELOG section as notes.
   per release: the build (`precache` in `vite.config.ts`) writes the file
   list and a content hash into it, `install` caches everything before the
   worker takes over, and it never touches `/data/`, `/api/` or `/withings/`.
-- Colours are `light-dark()` pairs in `src/app.css`; `data-theme` on `<html>`
-  (set by `src/lib/theme.ts`) forces light or dark.
+- Design follows the SG303 app standard, shape **Everyday, calm**, accent
+  green (`light-dark(#1a7040, #45ba76)`), JetBrains Mono (`@fontsource-variable/jetbrains-mono`)
+  and Lucide icons (`@lucide/svelte`, stroke 1.75). Tokens live in
+  `src/styles/tokens.css`, imported before `src/app.css`; `data-theme` on
+  `<html>` (set by `src/lib/theme.ts`) forces light or dark.
 
 ## Deviations from baseline
 

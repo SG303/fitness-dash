@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { applyTheme, loadTheme, onSystemChange, saveTheme, type Theme } from '../lib/theme';
+  import { applyTheme, loadTheme, onSystemChange, onThemeChange, saveTheme, type Theme } from '../lib/theme';
 
   const OPTIONS: { value: Theme; label: string }[] = [
-    { value: 'system', label: 'Auto' },
+    { value: 'system', label: 'System' },
     { value: 'light', label: 'Hell' },
     { value: 'dark', label: 'Dunkel' },
   ];
@@ -16,7 +16,14 @@
     applyTheme(value);
   }
 
-  onMount(() => onSystemChange(() => applyTheme(theme)));
+  onMount(() => {
+    const offSystem = onSystemChange(() => applyTheme(theme));
+    const offTheme = onThemeChange((next) => (theme = next));
+    return () => {
+      offSystem();
+      offTheme();
+    };
+  });
 </script>
 
 <div class="switch" role="group" aria-label="Darstellung">
@@ -30,22 +37,19 @@
 <style>
   .switch {
     display: flex;
-    width: max-content;
-    margin: 0 0 1.25rem auto;
-    padding: 2px;
-    border: 1px solid var(--rule);
-    border-radius: 999px;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+    border-bottom: 1px solid var(--line);
   }
 
   button {
-    min-height: 2rem;
-    padding: 0 0.8rem;
+    min-height: var(--control);
+    padding: 0;
     border: 0;
-    border-radius: 999px;
     background: transparent;
-    color: var(--ink-2);
-    font-size: var(--step--1);
-    font-weight: 600;
+    color: var(--soft);
+    font-size: var(--text-s);
+    font-weight: 500;
     cursor: pointer;
   }
 
@@ -54,7 +58,8 @@
   }
 
   button[aria-pressed='true'] {
-    background: var(--ink);
-    color: var(--bg);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: inset 0 -3px 0 var(--accent);
   }
 </style>

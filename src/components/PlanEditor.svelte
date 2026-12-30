@@ -252,11 +252,11 @@
   input:not([type='radio']),
   select {
     min-width: 0;
-    min-height: 2.75rem;
+    min-height: var(--control);
     padding: 0 0.6rem;
-    border: 1px solid var(--rule);
-    border-radius: 8px;
-    background: var(--raised);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-s);
+    background: var(--surface);
     color: var(--ink);
     font: inherit;
   }
@@ -266,11 +266,11 @@
   }
 
   button {
-    min-height: 2.75rem;
+    min-height: var(--control);
     padding: 0 1.1rem;
-    border-radius: 999px;
-    font-size: var(--step--1);
-    font-weight: 650;
+    border-radius: var(--radius-m);
+    font-size: var(--text-s);
+    font-weight: 600;
     cursor: pointer;
   }
 
@@ -282,7 +282,7 @@
   .icon {
     display: grid;
     place-items: center;
-    width: 2.75rem;
+    width: var(--control);
     padding: 0;
     border: 0;
     background: transparent;
@@ -300,19 +300,19 @@
 
   .primary {
     border: 0;
-    background: var(--green);
-    color: var(--raised);
+    background: var(--fill);
+    color: var(--fill-on);
   }
 
   .quiet {
-    border: 1px solid var(--rule);
+    border: 1px solid var(--line-strong);
     background: transparent;
   }
 
   .danger {
-    border: 1px solid var(--warn);
+    border: 1px solid var(--critical);
     background: transparent;
-    color: var(--warn);
+    color: var(--critical);
   }
 
   .link {
