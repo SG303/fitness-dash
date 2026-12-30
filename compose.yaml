@@ -6,22 +6,22 @@ services:
     user: "1000:1000"
     environment:
       CADDY_PORT: "8080"
-    # For local tests only: this port reaches an unauthenticated write
-    # endpoint (/api/records). Never publish it on a host without a firewall;
-    # in production, put the app behind a proxy that admits only your tailnet.
+    # For local tests only: never publish an unprotected port on a host without
+    # a firewall; in production, put the app behind a proxy that admits only
+    # your tailnet and enable AUTH_REQUIRED=true once all clients use auth.
     ports:
       - "${PORT:-8090}:8080"
     read_only: true
     tmpfs:
       - /tmp
-      - /config
-      - /data
+      - /config:uid=1000,gid=1000
+      - /data:uid=1000,gid=1000
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
     networks: [default, backend]
 
-  # The only writer of trainingsdaten.json (and reader of optional gewichtsdaten.json);
+  # The only writer of trainingsdaten.json, owner of auth.db and daily backups;
   # reachable only from Caddy.
   log:
     build:
@@ -34,8 +34,12 @@ services:
       APP_ORIGIN: ${APP_ORIGIN:-}
       DATA_DIR: /data
       WEIGHT_DIR: /weight
+      BACKUP_DIR: ${BACKUP_DIR:-/data/backups}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      TZ: ${TZ:-Europe/Zurich}
+      AUTH_REQUIRED: ${AUTH_REQUIRED:-false}
     volumes:
-      # Must be writable by uid 1000; the service never creates the file.
+      # Must be writable by uid 1000; the service never creates trainingsdaten.json.
       - "${DATA_DIR:?Set DATA_DIR in .env}:/data"
       # Optional gewichtsdaten.json written by the Withings service; empty without it.
       - weight-data:/weight:ro

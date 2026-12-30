@@ -106,17 +106,40 @@ the GitHub release with the CHANGELOG section as notes.
   or weight directories at all; it proxies `/data/trainingsdaten.json`,
   `/data/gewichtsdaten.json` and `/api/*` to `log:8080` and blocks
   `/api/internal/*` with `404`.
-- The log service lives in `log/`: `server.ts` holds the HTTP handler and the
-  file I/O (tested against temp files in `server.test.ts`), `main.ts` starts
-  it. Node runs the TypeScript directly (erasable syntax, no dependencies),
-  importing the rules from `src/lib/records.ts`. It reads `DATA_DIR` and
-  optional `WEIGHT_DIR`, accepts `APP_URL` (with `APP_ORIGIN` as alias), reports
-  `{"status":"ok","version":"..."}` on `GET /api/health` (no data), and serves
+- The log service lives in `log/`: `db.ts` holds all `node:sqlite` access
+  (`$DATA_DIR/auth.db` with WAL, `foreign_keys = ON`, `busy_timeout = 5000`,
+  `user_version` migrations with mandatory pre-migration backup, and daily
+  03:00 backups via `VACUUM INTO` + `PRAGMA integrity_check` alongside
+  validated copies of `trainingsdaten.json` in `BACKUP_DIR`, keeping
+  `BACKUP_KEEP` snapshots), `auth.ts` holds setup codes (`$DATA_DIR/setup-code`,
+  mode `0600`), scrypt password hashing, concurrency-safe rate limiting
+  (5 attempts / 60 s per IP and per username, counted before scrypt),
+  `fitness_dash_session` cookies (`HttpOnly`, `SameSite=Lax`, 90-day server
+  inactivity TTL) and Origin checks, `reset-password.ts` is the server-side
+  reset CLI, `server.ts` holds the HTTP handler and atomic file I/O (tested in
+  `server.test.ts` and `auth.test.ts`), and `main.ts` starts it. Node runs the
+  TypeScript directly (erasable syntax, no dependencies), importing the rules
+  from `src/lib/records.ts`. It reads `DATA_DIR`, optional `WEIGHT_DIR`,
+  `APP_URL` (alias `APP_ORIGIN`), `BACKUP_DIR`, `BACKUP_KEEP`, `TZ` and
+  `AUTH_REQUIRED` (default `false` in `1.4.0`), reports
+  `{"status":"ok","version":"..."}` on `GET /api/health` (checks both
+  `trainingsdaten.json` and `auth.db`, no data), serves
   `/data/trainingsdaten.json` and `/data/gewichtsdaten.json` with
-  `Cache-Control: private, no-cache`. It keeps no state in memory: every batch
+  `Cache-Control: private, no-store`, and backs Caddy's `forward_auth` on
+  `/withings/*` via `/api/internal/auth-check` (browser session only, blocked
+  externally with `404`). Training writes keep no state in memory: every batch
   reads the file inside the write lock and writes it atomically (temp file,
-  fsync, rename, fsync of the directory) before answering. It never creates the
-  data file. `vite.config.ts` mounts the same handler for `npm run dev`.
+  fsync, rename, fsync of the directory) before answering. It never creates
+  `trainingsdaten.json`. `vite.config.ts` mounts the same handler for
+  `npm run dev`.
+- Gym-safe `401` handling: `src/lib/auth.svelte.ts` tracks session and backup
+  status; background refreshes, weight loads and sync loops never pop a modal
+  overlay on `401` and never drop outbox records or drafts. During active
+  `#training`, a `401` pauses retries immediately and shows a calm inline bar
+  under the progress bar; re-signing-in resumes sync in order (UUID-idempotent)
+  and resets expiry flags so a second expiry is handled cleanly as well.
+  Signing out flushes or warns on unsent data/drafts (offering export) and
+  clears IndexedDB and `localStorage` data caches once confirmed.
 - The optional Withings service lives in `withings/` (compose profile
   `withings`): `withings.ts` holds the API calls and the conversion as
   testable functions, `server.ts` the OAuth pages, internal `GET /health`
@@ -152,7 +175,7 @@ the GitHub release with the CHANGELOG section as notes.
 ## Deviations from baseline
 
 - app-standard, stack and processes: static Svelte 5 SPA served by Caddy plus separate `log` and optional `withings` Node containers instead of a single SvelteKit `adapter-node` container, because this isolates the internet-facing OAuth sync from the internal log writer and avoids a rewrite.
-- app-standard, database (fixed): `trainingsdaten.json` and `gewichtsdaten.json` stay JSON files (`schema_version` 1) instead of moving into SQLite, because external readers (Hermes), device exports/imports and atomic file backups rely on them.
+- app-standard, database (fixed): `trainingsdaten.json` and `gewichtsdaten.json` stay JSON files (`schema_version` 1) instead of moving into SQLite, because external readers (Hermes), device exports/imports and atomic file backups rely on them. Only auth state (`users`, `sessions`, `api_keys`) lives in `$DATA_DIR/auth.db` via `node:sqlite` (WAL, `foreign_keys = ON`, `user_version` migrations, `VACUUM INTO` backups).
 - app-standard, security headers (fixed): `style-src 'self' 'unsafe-inline'` stays allowed for Svelte transitions and dynamic SVG styles; scripts, fonts and connections stay strictly `'self'`.
 - app-standard, colours: the muscle map keeps its five-step green load ramp (`--load-1`..`--load-5`) and hatching (`--none-fill`) beyond the single `--accent`, because the body heatmap needs five distinguishable load steps.
 - app-standard, language: the language choice is stored in `localStorage` (`fitness-dash:lang`) instead of a server-rendered cookie, because Caddy serves a static SPA shell for offline PWA use.

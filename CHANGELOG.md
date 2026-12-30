@@ -6,6 +6,44 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-30
+
+### Added
+
+- Optional account and session authentication in `log/` (`AUTH_REQUIRED=false`
+  by default in `1.4.0` for zero-downtime rollout): `$DATA_DIR/auth.db` via
+  built-in `node:sqlite` (WAL, `foreign_keys = ON`, `user_version` migrations
+  with mandatory pre-migration backup), one-time setup code in
+  `$DATA_DIR/setup-code` (mode `0600`, path-only log, deleted after setup),
+  `scrypt` password hashing, concurrency-safe rate limiting (5 attempts / 60 s
+  per IP and username, counted before `scrypt`), `BEGIN IMMEDIATE` race checks,
+  `HttpOnly` `SameSite=Lax` `fitness_dash_session` cookie (90-day server
+  inactivity TTL), `Origin` validation on mutating routes, and server-side
+  password reset CLI (`log/reset-password.ts`).
+- Daily verified backups at `03:00` in `TZ` (default `Europe/Zurich`, with
+  catch-up on start when > 24 h old) into `BACKUP_DIR` (keeping `BACKUP_KEEP`,
+  default `14`): `VACUUM INTO` + `PRAGMA integrity_check` for `auth.db` and
+  validated atomic copies of `trainingsdaten.json`, plus `GET /api/v1/backup/status`.
+- Caddy `forward_auth` protecting `/withings/*` (browser session only via
+  `/api/internal/auth-check`, blocked externally with `404`) and
+  `Referrer-Policy: same-origin`.
+- Account and Backup sections under Settings (`#mehr`), calm lock screen when
+  `AUTH_REQUIRED=true`, gym-safe `401` handling (pauses retries, keeps all
+  unsent records and active drafts, shows a calm inline bar under the workout
+  progress bar without popping modals, handles repeated expiries cleanly,
+  preserves unsaved `PlanEditor`/`WorkoutEdit` inputs across re-sign-in),
+  double-click submit protection, and safe logout with unsent-data warning and
+  local cache cleanup.
+
+### Changed
+
+- `GET /api/health` checks both `trainingsdaten.json` and `auth.db` (`SELECT 1`).
+- `/data/trainingsdaten.json` and `/data/gewichtsdaten.json` send
+  `Cache-Control: private, no-store` and require a session when
+  `AUTH_REQUIRED=true`.
+- `compose.yaml` mounts Caddy's `/config` and `/data` tmpfs with `uid=1000,gid=1000`
+  and configures `BACKUP_DIR`, `BACKUP_KEEP`, `TZ` and `AUTH_REQUIRED`.
+
 ## [1.3.0] - 2026-12-30
 
 ### Added
@@ -187,7 +225,8 @@ project uses [Semantic Versioning](https://semver.org/).
 - The app is now called "Fitness-Dash" (headline, browser tab and installed
   app).
 
-[Unreleased]: https://github.com/SG303/fitness-dash/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/SG303/fitness-dash/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/SG303/fitness-dash/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/SG303/fitness-dash/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/SG303/fitness-dash/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/SG303/fitness-dash/compare/v1.0.1...v1.1.0

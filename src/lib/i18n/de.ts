@@ -390,6 +390,84 @@ export const de = {
     statusTitle: 'Datenstand',
     statusAt: (ts: string) => `Zuletzt aktualisiert: ${ts}`,
     statusNone: 'Noch kein Datenstand geladen.',
+    accountTitle: 'Konto',
+    backupsTitle: 'Sicherungen',
+    backupsOk: (ts: string, count: number, keep: number) =>
+      `Letzte Sicherung: ${ts} · ${count} von ${keep} Ständen vorhanden.`,
+    backupsNone: 'Noch keine Sicherung erstellt.',
+    backupsFailed: (reason: string) => `Letzte Sicherung fehlgeschlagen (${reason}). Bestehende Sicherungen bleiben erhalten.`,
+    backupsCount: (count: number, keep: number) => `${count} von ${keep} Ständen vorhanden.`,
+  },
+
+  auth: {
+    setupTitle: 'Konto einrichten',
+    setupNote: 'Erstelle dein Konto mit dem Einmalcode aus der Datei setup-code im Datenverzeichnis auf dem Server.',
+    setupOptionalNote: 'Die Anmeldung ist derzeit noch freiwillig. Du kannst dein Konto jetzt schon einrichten.',
+    loginTitle: 'Anmelden',
+    loginNote: 'Melde dich mit deinem Benutzernamen und Passwort an.',
+    loginOptionalNote: 'Die Anmeldung ist derzeit noch freiwillig. Du kannst dich hier anmelden.',
+    expiredTitle: 'Anmeldung abgelaufen',
+    expiredNote: 'Melde dich kurz neu an. Alle Daten und ungesendeten Einträge bleiben sicher auf diesem Gerät.',
+    codeLabel: 'Einmalcode',
+    usernameLabel: 'Benutzername',
+    passwordLabel: 'Passwort',
+    passwordRepeatLabel: 'Passwort wiederholen',
+    passwordHint: 'Mindestens 10 Zeichen.',
+    currentPasswordLabel: 'Aktuelles Passwort',
+    newPasswordLabel: 'Neues Passwort',
+    newPasswordRepeatLabel: 'Neues Passwort wiederholen',
+    setupBtn: 'Konto einrichten',
+    settingUpBtn: 'Richtet ein …',
+    loginBtn: 'Anmelden',
+    loggingInBtn: 'Meldet an …',
+    laterBtn: 'Später',
+    signedInAs: (username: string) => `Angemeldet als ${username}.`,
+    optionalStatus: 'Anmeldung ist aktuell noch freiwillig.',
+    requiredStatus: 'Anmeldung ist aktiv.',
+    changePasswordTitle: 'Passwort ändern',
+    changePasswordBtn: 'Passwort ändern',
+    savingPasswordBtn: 'Speichert …',
+    passwordChanged: 'Passwort geändert. Alle anderen Geräte wurden abgemeldet.',
+    revokeOthersBtn: 'Andere Geräte abmelden',
+    revokingOthersBtn: 'Meldet ab …',
+    revokedOthers: (n: number) =>
+      n === 0
+        ? 'Keine anderen Geräte angemeldet.'
+        : n === 1
+          ? '1 anderes Gerät abgemeldet.'
+          : `${n} andere Geräte abgemeldet.`,
+    logoutBtn: 'Abmelden',
+    loggingOutBtn: 'Meldet ab …',
+    logoutWarnTitle: 'Ungesendete Daten auf diesem Gerät',
+    logoutWarnBody: (unsent: number, hasDraft: boolean) => {
+      const parts: string[] = [];
+      if (unsent > 0) parts.push(unsent === 1 ? '1 ungesendeter Eintrag' : `${unsent} ungesendete Einträge`);
+      if (hasDraft) parts.push('ein offenes Training');
+      return `Es warten noch ${parts.join(' und ')}. Beim Abmelden werden lokale Daten von diesem Gerät gelöscht. Sichere vorher am besten einen Export.`;
+    },
+    logoutForceBtn: 'Trotzdem abmelden',
+    gymExpiredBar: (unsent: number) =>
+      unsent > 0
+        ? `Anmeldung abgelaufen · ${unsent === 1 ? '1 Eintrag wartet' : `${unsent} Einträge warten`} sicher auf dem Gerät`
+        : 'Anmeldung abgelaufen · Du kannst lokal weiter erfassen',
+    pageExpiredBar: (unsent: number) =>
+      unsent > 0
+        ? `Anmeldung abgelaufen · ${unsent === 1 ? '1 Eintrag wartet' : `${unsent} Einträge warten`} auf Versand.`
+        : 'Anmeldung abgelaufen. Melde dich an, um wieder mit dem Server abzugleichen.',
+    errors: {
+      invalid_credentials: 'Benutzername oder Passwort stimmt nicht.',
+      invalid_setup_code: 'Einmalcode ungültig. Prüfe die Datei setup-code auf dem Server.',
+      already_configured: 'Es existiert bereits ein Konto. Melde dich stattdessen an.',
+      invalid_username: 'Benutzername ungültig (Buchstaben, Ziffern, . _ @ -).',
+      invalid_password: 'Passwort ungültig oder zu kurz (mindestens 10 Zeichen).',
+      password_mismatch: 'Die Passwörter stimmen nicht überein.',
+      password_changed: 'Das Passwort wurde gleichzeitig geändert. Bitte erneut versuchen.',
+      rate_limited: (sec: number | null) =>
+        sec ? `Zu viele Versuche. Bitte ${sec} Sekunden warten.` : 'Zu viele Versuche. Bitte eine Minute warten.',
+      unauthorized: 'Anmeldung abgelaufen. Bitte melde dich neu an.',
+      network: 'Keine Verbindung zum Server.',
+      generic: 'Aktion fehlgeschlagen. Bitte erneut versuchen.',
+    },
   },
 
   alerts: {

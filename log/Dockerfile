@@ -1,10 +1,10 @@
-# Log service: serves and writes trainingsdaten.json (and serves optional gewichtsdaten.json).
+# Log service: serves and writes trainingsdaten.json, owns auth.db and daily backups.
 # Node runs the TypeScript sources directly; there are no dependencies.
 FROM node:26-alpine
 WORKDIR /app
 COPY package.json ./
 COPY src/lib/records.ts src/lib/types.ts src/lib/
-COPY log/server.ts log/main.ts log/
+COPY log/db.ts log/auth.ts log/server.ts log/main.ts log/reset-password.ts log/
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s \

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import type { Connect, Plugin } from 'vite';
@@ -18,11 +18,30 @@ const { version } = JSON.parse(readFileSync(new URL('./package.json', import.met
  */
 function dataFiles(): Plugin {
   function handler(): Connect.NextHandleFunction {
-    const copy = join(mkdtempSync(join(tmpdir(), 'fitness-dash-')), 'trainingsdaten.json');
+    let dir: string;
+    if (process.env.E2E_TEMP_DIR) {
+      dir = resolve(process.env.E2E_TEMP_DIR);
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dir, { recursive: true });
+    } else {
+      dir = mkdtempSync(join(tmpdir(), 'fitness-dash-'));
+    }
+    const copy = join(dir, 'trainingsdaten.json');
     copyFileSync(resolve(process.env.DATA_DIR ?? 'sample-data', 'trainingsdaten.json'), copy);
     const weightFile = resolve(process.env.WEIGHT_DIR ?? 'sample-data', 'gewichtsdaten.json');
+    const authRequired = process.env.AUTH_REQUIRED === 'true';
     // The dev server has no fixed origin; it only ever runs on a test machine.
-    const api = createHandler({ file: copy, weightFile, version, origin: null });
+    const api = createHandler({
+      file: copy,
+      dataDir: dir,
+      weightFile,
+      version,
+      origin: null,
+      authRequired,
+      backupDir: join(dir, 'backups'),
+      initSetupCode: true,
+    });
+    void api.backupManager.init(false);
     return (req, res, next) => {
       const path = req.url?.split('?')[0] ?? '';
       if (path.startsWith('/api/') || path === '/data/trainingsdaten.json' || path === '/data/gewichtsdaten.json') {

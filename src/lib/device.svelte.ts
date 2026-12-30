@@ -2,10 +2,15 @@
  * The device side of logging: state from the device store, saving changes,
  * and the sync loop with the log service. The view is the confirmed file plus
  * the outbox (plus the draft, which the training page reads directly).
+ *
+ * Gym-safe 401 handling: a 401 never deletes outbox records or drafts, pauses
+ * the retry timer immediately (no background polling / rate-limit storm) and
+ * notifies auth state without opening any modal overlay.
  */
+import { auth, markExpired } from './auth.svelte';
 import { i18n } from './i18n';
 import { applyRecords, revisionOf, type LogRecord } from './records';
-import { commit, loadState, type Change, type OutboxItem, type StoredRejected } from './store';
+import { clearDeviceData, commit, loadState, type Change, type OutboxItem, type StoredRejected } from './store';
 import { canReplace, containsAll, firstBatch, looksRestored, recoveryRecords } from './sync';
 import { buildExport, readBackup, type Draft, type RejectedItem } from './training';
 import type { RawData } from './types';
@@ -61,6 +66,14 @@ let backoff = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let localLock: Promise<unknown> = Promise.resolve();
 
+function stopRetry() {
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+  backoff = 0;
+}
+
 /** One sync loop at a time, also across tabs; plain-HTTP test instances have no navigator.locks. */
 function withLock<T>(task: () => Promise<T>): Promise<T> {
   if (navigator.locks) return navigator.locks.request(LOCK, task) as Promise<T>;
@@ -92,10 +105,10 @@ export async function save(change: Change): Promise<void> {
   }
 }
 
-/** Saves records (and optionally the draft) in one transaction, then sends them. */
+/** Saves records (and optionally the draft) in one transaction, then sends them (unless session expired). */
 export async function record(records: LogRecord[], draft?: Draft | null): Promise<void> {
   await save({ enqueue: records, ...(draft !== undefined && { set: { draft: draft === null ? null : $state.snapshot(draft) } }) });
-  void sync();
+  if (!auth.expired) void sync();
 }
 
 export async function saveDraft(draft: Draft): Promise<void> {
@@ -110,6 +123,16 @@ export async function init(): Promise<void> {
   }
   device.ready = true;
   if (navigator.storage?.persisted) device.persisted = await navigator.storage.persisted().catch(() => null);
+}
+
+/** Clears IndexedDB training caches/outbox/draft on confirmed logout. */
+export async function clearLocalData(): Promise<void> {
+  stopRetry();
+  device.sendError = null;
+  await withLock(async () => {
+    await clearDeviceData();
+    await reload();
+  });
 }
 
 /** Asks for persistent storage once logging is on, so the browser does not clear unsent records. */
@@ -143,7 +166,7 @@ function parsed(text: string | null): RawData | null {
  */
 export async function refresh(): Promise<void> {
   await withLock(async () => {
-    const res = await fetch(DATA_URL, { cache: 'no-cache', signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const res = await fetch(DATA_URL, { cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!res.ok) throw new HttpStatusError(res.status);
     const text = await res.text();
     const file = JSON.parse(text) as RawData;
@@ -176,7 +199,7 @@ async function post(records: LogRecord[], recovery: boolean): Promise<PostResult
 }
 
 function scheduleRetry() {
-  if (retryTimer || document.visibilityState !== 'visible') return;
+  if (retryTimer || auth.expired || document.visibilityState !== 'visible') return;
   backoff = Math.min(MAX_BACKOFF_MS, backoff ? backoff * 2 : 2000);
   retryTimer = setTimeout(() => {
     retryTimer = null;
@@ -187,13 +210,14 @@ function scheduleRetry() {
 /**
  * Sends the outbox, oldest first, one batch in flight. Stores the answer, removes
  * the acknowledged records and moves rejected ones in one transaction.
+ * Pauses immediately on 401 without dropping local records or opening an overlay.
  */
 export async function sync(): Promise<void> {
-  if (!device.logging || device.restored || device.outbox.length === 0 || device.syncing) return;
+  if (!device.logging || device.restored || device.outbox.length === 0 || device.syncing || auth.expired) return;
   device.syncing = true;
   try {
     await withLock(async () => {
-      while (device.outbox.length > 0 && !device.restored) {
+      while (device.outbox.length > 0 && !device.restored && !auth.expired) {
         const batch = firstBatch(device.outbox);
         const answer = await post(
           batch.map((b) => b.record),
@@ -221,11 +245,18 @@ export async function sync(): Promise<void> {
         }
       }
     });
-    backoff = 0;
+    stopRetry();
     device.sendError = null;
   } catch (e) {
-    device.sendError = e instanceof HttpStatusError && e.status === 503 ? i18n.t.errors.serverCannotSave : i18n.t.errors.noConnection;
-    scheduleRetry();
+    if (e instanceof HttpStatusError && e.status === 401) {
+      // Gym-safe: pause retries immediately, preserve outbox/draft, never pop a modal.
+      stopRetry();
+      device.sendError = null;
+      markExpired(false);
+    } else {
+      device.sendError = e instanceof HttpStatusError && e.status === 503 ? i18n.t.errors.serverCannotSave : i18n.t.errors.noConnection;
+      scheduleRetry();
+    }
   } finally {
     device.syncing = false;
   }
@@ -236,10 +267,11 @@ export async function sync(): Promise<void> {
  * file as recovery batches, then the outbox as usual.
  */
 export async function recover(): Promise<void> {
+  if (device.syncing) return;
   device.syncing = true;
   try {
     await withLock(async () => {
-      const res = await fetch(DATA_URL, { cache: 'no-cache', signal: AbortSignal.timeout(TIMEOUT_MS) });
+      const res = await fetch(DATA_URL, { cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) });
       if (!res.ok) throw new HttpStatusError(res.status);
       let server = (await res.json()) as RawData;
       const confirmed = parsed(device.confirmed);
@@ -264,12 +296,17 @@ export async function recover(): Promise<void> {
       });
     });
     device.sendError = null;
-  } catch {
-    device.sendError = i18n.t.errors.recoverFailed;
+  } catch (e) {
+    if (e instanceof HttpStatusError && e.status === 401) {
+      stopRetry();
+      markExpired(false);
+    } else {
+      device.sendError = i18n.t.errors.recoverFailed;
+    }
   } finally {
     device.syncing = false;
   }
-  void sync();
+  if (!auth.expired) void sync();
 }
 
 /** A trainingsdaten.json with everything this device knows, for download. */
@@ -298,6 +335,7 @@ export async function importText(text: string): Promise<{ rejected: number; draf
 /** Wires the sync triggers: coming online, the app becoming visible. */
 export function watch(): () => void {
   const kick = () => {
+    if (auth.expired) return;
     backoff = 0;
     void sync();
   };
@@ -305,6 +343,7 @@ export function watch(): () => void {
   window.addEventListener('online', kick);
   document.addEventListener('visibilitychange', onVisible);
   return () => {
+    stopRetry();
     window.removeEventListener('online', kick);
     document.removeEventListener('visibilitychange', onVisible);
   };

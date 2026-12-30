@@ -46,10 +46,11 @@ came from a Hermes agent and is taken over unchanged), and shows:
   whole history. The start page shows the current trend and its change over
   four weeks.
 
-All numbers are computed in the browser from the JSON file; there is no
-database. Two small services run next to the app: the log service, the only
-writer of the training file, and the optional Withings service below, which
-fetches body weight.
+All training stats are computed in the browser from the JSON file; account,
+session and backup metadata live in a small SQLite file (`auth.db`, via built-in
+`node:sqlite`) owned by the log service. Two small services run next to the
+app: the log service, the only writer of the training file, and the optional
+Withings service below, which fetches body weight.
 
 ## Run it
 
@@ -76,35 +77,71 @@ uid 1000 on internal port 8080 via `CADDY_PORT=8080`).
 example `https://fitness.example.com`); the log service refuses records from
 any other origin and does not start without it.
 
-The dashboard listens on all interfaces on `PORT` (default 8090). There is no
-login, and this port reaches an endpoint that writes your data: use it for
-local tests only and never publish it on a host without a firewall. In
-production, see [Tailnet-only access](#tailnet-only-access).
+The dashboard listens on all interfaces on `PORT` (default 8090). Login is
+built in and optional by default in `1.4.0` (`AUTH_REQUIRED=false`, so existing
+read clients keep working until API keys are rolled out); set
+`AUTH_REQUIRED=true` to require sign-in for all data, write, backup and
+`/withings/*` routes. Never expose the container port directly on an untrusted
+network; in production, keep [Tailnet-only access](#tailnet-only-access) in
+place in addition to login.
 
-### Log service
+### Account & login
 
-- `GET /api/health`: 200 with `{"status":"ok","version":"..."}` when the data
-  file is valid, else 503 (used as the container healthcheck; never exposes
-  data).
+- **First setup:** While no user exists in `auth.db`, the log service writes a
+  one-time setup code to `$DATA_DIR/setup-code` (mode `0600`) and logs only its
+  path (never the code). Open `#mehr` (or the lock screen when
+  `AUTH_REQUIRED=true`), enter the code with a username and password (at least
+  10 characters), and the file is deleted immediately after setup.
+- **Sessions & Withings:** Sign-in sets an `HttpOnly`, `SameSite=Lax` cookie
+  (`fitness_dash_session`, 90-day server inactivity expiry) and Caddy guards
+  `/withings/*` (including `/withings/callback`) through `forward_auth` against
+  `/api/internal/auth-check`.
+- **Password reset:** On the server, reset a forgotten password and sign out
+  all active sessions with:
+
+  ```sh
+  docker compose exec log node log/reset-password.ts
+  ```
+
+### Log service & backups
+
+- `GET /api/health`: 200 with `{"status":"ok","version":"..."}` when both
+  `trainingsdaten.json` and `auth.db` are healthy, else 503 (used as the
+  container healthcheck; never exposes data).
 - `GET /data/trainingsdaten.json` and `GET /data/gewichtsdaten.json`: serve the
   training file from `DATA_DIR` and the optional weight file from `WEIGHT_DIR`
-  with `Cache-Control: private, no-cache` (404 when missing).
-- `POST /api/records`: a batch `{ "base_revision", "recovery"?, "records" }`
-  of at most 100 records and 256 KB; the records and their rules are in
-  `src/lib/records.ts`. The answer lists `accepted`, `duplicate` or
-  `rejected` per record, with the new file and its `revision`. When the file
-  on disk has a lower `revision` than `base_revision`, the server was restored
-  from a backup and answers 409 without writing.
+  with `Cache-Control: private, no-store` (401 when `AUTH_REQUIRED=true` and
+  unauthenticated; 404 when missing).
+- `POST /api/records` (alias `POST /api/v1/records`): a batch
+  `{ "base_revision", "recovery"?, "records" }` of at most 100 records and
+  256 KB; the records and their rules are in `src/lib/records.ts`. The answer
+  lists `accepted`, `duplicate` or `rejected` per record, with the new file and
+  its `revision`. When the file on disk has a lower `revision` than
+  `base_revision`, the server was restored from a backup and answers 409
+  without writing.
+- **Daily backups:** Every day at `03:00` in `TZ` (default `Europe/Zurich`,
+  plus a catch-up run on start if the latest snapshot is older than 24 h), the
+  log service creates a timestamped snapshot in `BACKUP_DIR` (default
+  `/data/backups`) containing an integrity-checked `auth.db` (`VACUUM INTO` +
+  `PRAGMA integrity_check`) and a validated copy of `trainingsdaten.json`,
+  keeping the latest `BACKUP_KEEP` (default `14`) snapshots. Pending database
+  migrations always write a pre-migration backup first and abort startup if it
+  fails. Settings (`#mehr`) show the last backup timestamp and status.
+  Not included in these backups: the separate Withings volume
+  (`gewichtsdaten.json` and OAuth tokens in `withings-state`) and `.env`.
 
-Every write goes to a temp file next to the data file, is synced to disk and
-renamed over it, so the nightly backup of the directory always sees a whole
-file and the service does not need stopping for it.
+Every write to `trainingsdaten.json` goes to a temp file next to the data file,
+is synced to disk and renamed over it, so backups always see a complete file.
 
-To restore the file from a backup: stop the log service
-(`docker compose stop log`), check that the backup is valid JSON with
-`schema_version` 1, copy it next to the data file and rename it over
-`trainingsdaten.json`, then `docker compose start log`. The app notices the
-older file and offers to send what the server is missing.
+To restore from a snapshot in `BACKUP_DIR`:
+
+1. Stop the log service: `docker compose stop log`.
+2. Copy `trainingsdaten.json` (verify valid JSON with `schema_version` 1) and
+   `auth.db` from the chosen `backup-*` folder into `DATA_DIR` (removing any
+   stale `auth.db-wal` and `auth.db-shm` files).
+3. Start the log service: `docker compose start log`. If `trainingsdaten.json`
+   is older than what a phone already confirmed, the app notices the restore and
+   offers to send what is missing.
 
 ### Tailnet-only access
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ArrowLeft, Check, Minus } from '@lucide/svelte';
+  import { auth, openPrompt } from '../lib/auth.svelte';
   import { timeIn } from '../lib/dates';
   import { device, record, saveDraft, sync } from '../lib/device.svelte';
   import { localizeSets } from '../lib/format';
@@ -31,6 +32,7 @@
   let failed = $state<string | null>(null);
   let confirmEnd = $state(false);
   let confirmDiscard = $state(false);
+  let busy = $state(false);
   let adding = $state(false);
   let pick = $state('');
   let newName = $state('');
@@ -70,12 +72,20 @@
   }
 
   function end() {
+    if (busy) return;
+    busy = true;
     const now = new Date();
-    void run(() => record([endWorkout(draft, now, now)], null)).then(() => !failed && onclose());
+    void run(() => record([endWorkout(draft, now, now)], null))
+      .then(() => !failed && onclose())
+      .finally(() => (busy = false));
   }
 
   function discard() {
-    void run(() => record([discardWorkout(draft, new Date())], null)).then(() => !failed && onclose());
+    if (busy) return;
+    busy = true;
+    void run(() => record([discardWorkout(draft, new Date())], null))
+      .then(() => !failed && onclose())
+      .finally(() => (busy = false));
   }
 
   function addPicked() {
@@ -144,7 +154,12 @@
     <i style:width="{progressPct}%"></i>
   </div>
 
-  {#if device.outbox.length > 0}
+  {#if auth.expired}
+    <div class="expired-bar" role="status">
+      <span class="expired-text">{t.auth.gymExpiredBar(device.outbox.length)}</span>
+      <button type="button" class="expired-btn" onclick={() => openPrompt()}>{t.auth.loginBtn}</button>
+    </div>
+  {:else if device.outbox.length > 0}
     <div class="sync-row">
       <button type="button" class="unsent" onclick={() => sync()} title={device.sendError ?? t.common.sendNow}>
         {device.syncing ? t.common.sending : t.common.unsent(device.outbox.length)}
@@ -268,21 +283,21 @@
     {#if confirmEnd}
       <p role="alert">{t.training.openRemaining(open)}</p>
       <div class="actions">
-        <button type="button" class="primary" onclick={end}>{t.training.endBtn}</button>
-        <button type="button" class="link" onclick={() => (confirmEnd = false)}>{t.training.continueBtn}</button>
+        <button type="button" class="primary" onclick={end} disabled={busy}>{t.training.endBtn}</button>
+        <button type="button" class="link" onclick={() => (confirmEnd = false)} disabled={busy}>{t.training.continueBtn}</button>
       </div>
     {:else}
-      <button type="button" class="primary wide" onclick={() => (open > 0 ? (confirmEnd = true) : end())}>{t.training.endBtn}</button>
+      <button type="button" class="primary wide" onclick={() => (open > 0 ? (confirmEnd = true) : end())} disabled={busy}>{t.training.endBtn}</button>
     {/if}
 
     {#if confirmDiscard}
       <p role="alert">{t.training.discardConfirm}</p>
       <div class="actions">
-        <button type="button" class="danger" onclick={discard}>{t.training.discardBtn}</button>
-        <button type="button" class="link" onclick={() => (confirmDiscard = false)}>{t.common.cancel}</button>
+        <button type="button" class="danger" onclick={discard} disabled={busy}>{t.training.discardBtn}</button>
+        <button type="button" class="link" onclick={() => (confirmDiscard = false)} disabled={busy}>{t.common.cancel}</button>
       </div>
     {:else}
-      <button type="button" class="link" onclick={() => (confirmDiscard = true)}>{t.training.discardPrompt}</button>
+      <button type="button" class="link" onclick={() => (confirmDiscard = true)} disabled={busy}>{t.training.discardPrompt}</button>
     {/if}
   </div>
 </section>
@@ -350,6 +365,41 @@
     display: flex;
     justify-content: flex-end;
     margin-top: 0.75rem;
+  }
+
+  .expired-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.75rem;
+    margin-top: 0.75rem;
+    padding: 0.65rem 0.85rem;
+    border-left: 3px solid var(--warn);
+    border-radius: 0 var(--radius-s) var(--radius-s) 0;
+    background: var(--surface);
+    font-size: var(--text-s);
+  }
+
+  .expired-text {
+    color: var(--ink);
+    flex: 1 1 12rem;
+  }
+
+  .expired-btn {
+    min-height: var(--control);
+    padding: 0 0.85rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-m);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--text-s);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .expired-btn:hover {
+    border-color: var(--ink);
   }
 
   .unsent {

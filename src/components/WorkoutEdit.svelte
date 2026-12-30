@@ -22,6 +22,7 @@
   let end = $state('');
   let confirmRetract = $state(false);
   let message = $state<string | null>(null);
+  let saving = $state(false);
 
   $effect(() => {
     start = session?.started_at ? timeIn(session.started_at, tz) : '';
@@ -42,11 +43,15 @@
   }
 
   async function send(task: () => Promise<void>, done: string) {
+    if (saving) return;
+    saving = true;
     try {
       await task();
       message = done;
     } catch {
       message = t.workoutEdit.saveFailed;
+    } finally {
+      saving = false;
     }
   }
 
@@ -85,7 +90,7 @@
           {#if editing === entry.entry_id}
             <SetsEditor {sets} measurement={measurement(entry)} label={entry.exercise_id} onchange={(next) => (sets = next)} />
             <div class="actions">
-              <button type="button" class="quiet" disabled={!setsComplete(sets, measurement(entry))} onclick={() => saveEntry(entry)}>
+              <button type="button" class="quiet" disabled={saving || !setsComplete(sets, measurement(entry))} onclick={() => saveEntry(entry)}>
                 {t.workoutEdit.saveCorrection}
               </button>
               <button type="button" class="link" onclick={() => (editing = null)}>{t.common.cancel}</button>
@@ -98,13 +103,13 @@
     <div class="times" role="group" aria-label={t.workoutEdit.timesLabel}>
       <label>{t.workoutEdit.start} <input type="time" bind:value={start} /></label>
       <label>{t.workoutEdit.end} <input type="time" bind:value={end} /></label>
-      <button type="button" class="quiet" onclick={saveTimes}>{t.workoutEdit.saveTimes}</button>
+      <button type="button" class="quiet" disabled={saving} onclick={saveTimes}>{t.workoutEdit.saveTimes}</button>
     </div>
 
     {#if confirmRetract}
       <p>{t.workoutEdit.retractConfirm}</p>
       <div class="actions">
-        <button type="button" class="danger" onclick={retract}>{t.workoutEdit.retractAction}</button>
+        <button type="button" class="danger" disabled={saving} onclick={retract}>{t.workoutEdit.retractAction}</button>
         <button type="button" class="link" onclick={() => (confirmRetract = false)}>{t.common.cancel}</button>
       </div>
     {:else}

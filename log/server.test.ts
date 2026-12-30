@@ -86,7 +86,7 @@ describe('log service', () => {
     expect(disk.updated_at).toBe('2026-12-01T18:00:00.000Z');
     expect(disk.performance_entries.at(-1).entry_id).toBe(E1);
     // No temp files are left behind.
-    expect(await readdir(dir)).toEqual(['trainingsdaten.json']);
+    expect((await readdir(dir)).filter((f) => f.endsWith('.tmp'))).toEqual([]);
   });
 
   it('answers a retry after a lost response with duplicate and writes nothing', async () => {
@@ -240,7 +240,7 @@ describe('log service', () => {
     expect(health.status).toBe(503);
     expect(await health.json()).toMatchObject({ status: 'unhealthy', error: 'data file missing' });
     expect((await post({ base_revision: 0, records: [session()] })).status).toBe(503);
-    expect(await readdir(dir)).toEqual([]);
+    expect((await readdir(dir)).includes('trainingsdaten.json')).toBe(false);
     await writeFile(file, '{"schema_version": 1, "performance_entries": [');
     expect((await fetch(`${base}/api/health`)).status).toBe(503);
     expect((await post({ base_revision: 0, records: [session()] })).status).toBe(503);
@@ -253,15 +253,16 @@ describe('log service', () => {
     const body = { base_revision: 0, records: [session()] };
     expect((await post(body, { Origin: 'https://evil.example.com' })).status).toBe(403);
     expect((await post(body, { Origin: 'null' })).status).toBe(403);
-    // Also the dev server, which has no fixed origin, refuses an opaque origin.
+    // Also the dev server, which has no fixed origin, refuses opaque/mismatched origins.
     server.close();
     await start({ origin: null });
     expect((await post(body, { Origin: 'null' })).status).toBe(403);
-    expect((await post(body, { 'Sec-Fetch-Site': 'cross-site' })).status).toBe(403);
-    expect((await post(body, { 'Content-Type': 'text/plain' })).status).toBe(415);
-    expect((await post('x'.repeat(300 * 1024))).status).toBe(413);
-    expect((await post('{nope')).status).toBe(400);
-    expect((await post({ base_revision: 0, records: [] })).status).toBe(400);
+    expect((await post(body, { Origin: 'https://evil.example.com' })).status).toBe(403);
+    expect((await post(body, { Origin: base, 'Sec-Fetch-Site': 'cross-site' })).status).toBe(403);
+    expect((await post(body, { Origin: base, 'Content-Type': 'text/plain' })).status).toBe(415);
+    expect((await post('x'.repeat(300 * 1024), { Origin: base })).status).toBe(413);
+    expect((await post('{nope', { Origin: base })).status).toBe(400);
+    expect((await post({ base_revision: 0, records: [] }, { Origin: base })).status).toBe(400);
     expect((await fetch(`${base}/api/records`)).status).toBe(405);
     expect((await fetch(`${base}/api/other`)).status).toBe(404);
     expect((await onDisk()).revision).toBeUndefined();
@@ -324,13 +325,13 @@ describe('log service', () => {
     const training = await fetch(`${base}/data/trainingsdaten.json`);
     expect(training.status).toBe(200);
     expect(training.headers.get('content-type')).toBe('application/json; charset=utf-8');
-    expect(training.headers.get('cache-control')).toBe('private, no-cache');
+    expect(training.headers.get('cache-control')).toBe('private, no-store');
     expect(await training.text()).toBe(await readFile(file, 'utf8'));
 
     const weight = await fetch(`${base}/data/gewichtsdaten.json`);
     expect(weight.status).toBe(200);
     expect(weight.headers.get('content-type')).toBe('application/json; charset=utf-8');
-    expect(weight.headers.get('cache-control')).toBe('private, no-cache');
+    expect(weight.headers.get('cache-control')).toBe('private, no-store');
     expect(await weight.text()).toBe(await readFile(weightFile, 'utf8'));
 
     expect((await fetch(`${base}/data/trainingsdaten.json`, { method: 'POST' })).status).toBe(405);

@@ -7,7 +7,7 @@
 	header {
 		-Server
 		X-Content-Type-Options nosniff
-		Referrer-Policy no-referrer
+		Referrer-Policy same-origin
 		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
 	}
 
@@ -30,7 +30,7 @@
 		reverse_proxy log:8080
 	}
 
-	# Log service: the only writer of trainingsdaten.json.
+	# Log service: the only writer of trainingsdaten.json, plus auth and backups.
 	handle /api/* {
 		request_body {
 			max_size 300KB
@@ -38,9 +38,12 @@
 		reverse_proxy log:8080
 	}
 
-	# Connection page and OAuth callback of the Withings service.
+	# Connection page and OAuth callback of the Withings service (browser session only).
 	redir /withings /withings/
 	handle /withings/* {
+		forward_auth log:8080 {
+			uri /api/internal/auth-check
+		}
 		reverse_proxy withings:8080
 	}
 

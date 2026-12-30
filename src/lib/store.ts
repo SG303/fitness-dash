@@ -123,3 +123,15 @@ export async function commit(change: Change): Promise<void> {
   }
   await done(tx);
 }
+
+/** Clears cached server data, outbox, rejected list and draft in one transaction (used on logout). */
+export async function clearDeviceData(): Promise<void> {
+  const tx = (await db()).transaction(['state', 'outbox', 'rejected'], 'readwrite');
+  const state = tx.objectStore('state');
+  state.delete('confirmed');
+  state.delete('draft');
+  state.delete('restored');
+  tx.objectStore('outbox').clear();
+  tx.objectStore('rejected').clear();
+  await done(tx);
+}
