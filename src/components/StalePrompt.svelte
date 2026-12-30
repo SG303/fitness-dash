@@ -1,11 +1,13 @@
 <script lang="ts">
   import { timeIn, zonedIso } from '../lib/dates';
   import { record } from '../lib/device.svelte';
+  import { i18n } from '../lib/i18n';
   import { endWorkout, proposedEnd, type Draft } from '../lib/training';
 
   /** Asks whether to end a workout that has been open for hours, proposing the time of the last exercise. */
   let { draft, timeZone, ondismiss }: { draft: Draft; timeZone: string; ondismiss: () => void } = $props();
 
+  const t = $derived(i18n.t);
   let time = $derived(timeIn(proposedEnd(draft).toISOString(), timeZone));
   let failed = $state(false);
 
@@ -23,30 +25,27 @@
 </script>
 
 <div class="prompt" role="alertdialog" aria-labelledby="stale-title" aria-describedby="stale-text">
-  <p id="stale-title" class="title">Training {draft.session.plan} ist noch offen</p>
-  <p id="stale-text">
-    Es läuft seit {timeIn(draft.session.started_at ?? draft.session.updated_at, timeZone)} Uhr. Beenden mit der Zeit der letzten erfassten
-    Übung?
-  </p>
+  <p id="stale-title" class="title">{t.stale.title(draft.session.plan)}</p>
+  <p id="stale-text">{t.stale.body(timeIn(draft.session.started_at ?? draft.session.updated_at, timeZone))}</p>
   <div class="row">
-    <label>Ende <input type="time" bind:value={time} required /></label>
-    <button type="button" class="primary" disabled={!time} onclick={end}>Training beenden</button>
-    <button type="button" class="link" onclick={ondismiss}>Weitermachen</button>
+    <label>{t.stale.endLabel} <input type="time" bind:value={time} required /></label>
+    <button type="button" class="primary" disabled={!time} onclick={end}>{t.stale.endBtn}</button>
+    <button type="button" class="link" onclick={ondismiss}>{t.stale.continueBtn}</button>
   </div>
-  {#if failed}<p role="alert">Nicht gespeichert: Der Gerätespeicher hat den Schritt abgelehnt.</p>{/if}
+  {#if failed}<p role="alert">{t.stale.saveFailed}</p>{/if}
 </div>
 
 <style>
   .prompt {
-    margin-top: 1.5rem;
+    margin-top: 1.25rem;
     padding: 1rem;
-    border-left: 4px solid var(--green);
-    border-radius: 0 10px 10px 0;
-    background: var(--raised);
+    border-left: 4px solid var(--accent);
+    border-radius: 0 var(--radius-m) var(--radius-m) 0;
+    background: var(--surface);
   }
 
   .title {
-    font-weight: 750;
+    font-weight: 600;
   }
 
   .row {
@@ -60,15 +59,15 @@
   label {
     display: grid;
     gap: 0.2rem;
-    color: var(--ink-2);
-    font-size: var(--step--1);
+    color: var(--soft);
+    font-size: var(--text-s);
   }
 
   input {
-    min-height: 2.75rem;
+    min-height: var(--control);
     padding: 0 0.5rem;
-    border: 1px solid var(--rule);
-    border-radius: 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-s);
     background: var(--bg);
     color: var(--ink);
     font: inherit;
@@ -92,9 +91,9 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--ink-2);
+    color: var(--soft);
     text-decoration: underline;
-    text-decoration-color: var(--rule);
-    text-underline-offset: 3px;
+    text-decoration-color: var(--soft);
+    text-underline-offset: 4px;
   }
 </style>

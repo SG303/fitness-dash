@@ -1,45 +1,53 @@
 <script lang="ts">
   import { device, recover } from '../lib/device.svelte';
+  import { localizeSets } from '../lib/format';
+  import { i18n } from '../lib/i18n';
   import { describeSets } from '../lib/model';
   import type { LogRecord } from '../lib/records';
 
   /** Problems with the device store or the server that need attention. Shown prominently, never hidden. */
   let { onexport }: { onexport: () => void } = $props();
-
-  const TYPES: Record<LogRecord['type'], string> = { entry: 'Übung', session: 'Training', comment: 'Notiz', plan: 'Plan' };
+  const t = $derived(i18n.t);
 
   function describe(r: LogRecord): string {
     switch (r.type) {
       case 'entry':
-        return `${r.exercise_name ?? r.exercise_id}, ${r.workout_date}: ${r.entry_type === 'reported_skip' ? 'ausgelassen' : r.entry_type === 'retracted' ? 'entfernt' : describeSets(r.sets)}`;
+        return `${r.exercise_name ?? r.exercise_id}, ${r.workout_date}: ${
+          r.entry_type === 'reported_skip'
+            ? t.alerts.entrySkipped
+            : r.entry_type === 'retracted'
+              ? t.alerts.entryRetracted
+              : localizeSets(describeSets(r.sets), i18n.lang)
+        }`;
       case 'session':
-        return `Training ${r.plan ?? ''} vom ${r.workout_date}: ${r.status === 'retracted' ? 'zurückgezogen' : r.ended_at ? 'beendet' : 'gestartet'}`;
+        return t.alerts.sessionFrom(
+          r.plan ?? '',
+          r.workout_date,
+          r.status === 'retracted' ? t.alerts.sessionRetracted : r.ended_at ? t.alerts.sessionEnded : t.alerts.sessionStarted,
+        );
       case 'comment':
-        return `${r.exercise_id}: ${r.text ?? '(gelöscht)'}`;
+        return `${r.exercise_id}: ${r.text ?? t.alerts.commentDeleted}`;
       case 'plan':
-        return `Training ${r.plan}${r.removed ? ' entfernt' : ''}`;
+        return `${t.common.workout(r.plan)}${r.removed ? t.alerts.planRemoved : ''}`;
     }
   }
 </script>
 
 {#if device.storeError}
   <div class="alert" role="alert">
-    <p class="title">Gerätespeicher</p>
+    <p class="title">{t.alerts.storageTitle}</p>
     <p>{device.storeError}</p>
   </div>
 {/if}
 
 {#if device.restored}
   <div class="alert" role="alert">
-    <p class="title">Server zurückgesetzt</p>
-    <p>
-      Der Server hat einen älteren Stand als dieses Gerät, vermutlich aus einem Backup. Die App zeigt weiter deinen Stand und
-      sendet nichts, bis du ihn wiederherstellst. Sichere vorher am besten einen Export.
-    </p>
+    <p class="title">{t.alerts.restoredTitle}</p>
+    <p>{t.alerts.restoredBody}</p>
     <div class="actions">
-      <button type="button" onclick={onexport}>Exportieren</button>
+      <button type="button" onclick={onexport}>{t.more.exportBtn}</button>
       <button type="button" class="strong" disabled={device.syncing} onclick={() => recover()}>
-        {device.syncing ? 'Stellt wieder her …' : 'Auf dem Server wiederherstellen'}
+        {device.syncing ? t.alerts.restoringBtn : t.alerts.restoreBtn}
       </button>
     </div>
   </div>
@@ -47,13 +55,13 @@
 
 {#if device.rejected.length > 0}
   <div class="alert" role="alert">
-    <p class="title">{device.rejected.length === 1 ? 'Ein Eintrag wurde' : `${device.rejected.length} Einträge wurden`} vom Server abgelehnt</p>
-    <p>Sie bleiben auf diesem Gerät und sind in jedem Export enthalten.</p>
+    <p class="title">{t.alerts.rejectedTitle(device.rejected.length)}</p>
+    <p>{t.alerts.rejectedBody}</p>
     <details>
-      <summary>Abgelehnte Einträge zeigen</summary>
+      <summary>{t.alerts.rejectedToggle}</summary>
       <ul>
         {#each device.rejected as item (item.id)}
-          <li>{TYPES[item.record.type]}: {describe(item.record)} <span class="reason">(Grund: {item.reason})</span></li>
+          <li>{t.alerts.recordTypes[item.record.type]}: {describe(item.record)} <span class="reason">{t.alerts.reason(item.reason)}</span></li>
         {/each}
       </ul>
     </details>
@@ -62,28 +70,25 @@
 
 {#if device.logging && device.persisted === false}
   <div class="alert" role="alert">
-    <p class="title">Speicher nicht dauerhaft</p>
-    <p>
-      Der Browser darf die Daten dieser App löschen, etwa bei wenig Speicherplatz. Noch nicht gesendete Einträge gingen dann
-      verloren. Installiere die App auf dem Startbildschirm, damit der Browser den Speicher behält.
-    </p>
+    <p class="title">{t.alerts.notPersistedTitle}</p>
+    <p>{t.alerts.notPersistedBody}</p>
   </div>
 {/if}
 
 <style>
   .alert {
-    margin-block: 1.5rem 2rem;
+    margin-block: 1.25rem 1.75rem;
     padding: 0.9rem 1rem;
     border-left: 4px solid var(--warn);
-    border-radius: 0 10px 10px 0;
-    background: var(--raised);
-    font-size: var(--step--1);
+    border-radius: 0 var(--radius-m) var(--radius-m) 0;
+    background: var(--surface);
+    font-size: var(--text-s);
   }
 
   .title {
     color: var(--warn);
-    font-size: var(--step-0);
-    font-weight: 750;
+    font-size: var(--text-m);
+    font-weight: 600;
   }
 
   .actions {
@@ -115,7 +120,7 @@
 
   summary {
     cursor: pointer;
-    color: var(--ink-2);
+    color: var(--soft);
   }
 
   ul {
@@ -125,6 +130,6 @@
   }
 
   .reason {
-    color: var(--ink-3);
+    color: var(--soft);
   }
 </style>

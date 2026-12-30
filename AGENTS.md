@@ -132,7 +132,11 @@ the GitHub release with the CHANGELOG section as notes.
   `8080`).
 - Never commit real training data; `sample-data/` is fictional. The same goes
   for weight data, client IDs, secrets and the real callback URL.
-- UI copy is German (de-CH, "ss" instead of "ß"); code and docs are English.
+- UI copy is bilingual: German (`de-CH`, "ss" instead of "ß") and English
+  (`en-CH`) in typed dictionaries `src/lib/i18n/de.ts` and `en.ts` (no i18n
+  library, `en` typed as `typeof de`, reactive state in `index.svelte.ts`,
+  persisted per device in `localStorage` key `fitness-dash:lang`). Formats use
+  `Intl` with `de-CH`/`en-CH`. Code and docs stay English.
 - Charts are hand-written SVG (no chart library). Every chart has a table view.
 - Offline: the device store keeps the last confirmed data file (the weight
   stays in localStorage). `public/sw.js` serves the app shell from a cache
@@ -151,3 +155,4 @@ the GitHub release with the CHANGELOG section as notes.
 - app-standard, database (fixed): `trainingsdaten.json` and `gewichtsdaten.json` stay JSON files (`schema_version` 1) instead of moving into SQLite, because external readers (Hermes), device exports/imports and atomic file backups rely on them.
 - app-standard, security headers (fixed): `style-src 'self' 'unsafe-inline'` stays allowed for Svelte transitions and dynamic SVG styles; scripts, fonts and connections stay strictly `'self'`.
 - app-standard, colours: the muscle map keeps its five-step green load ramp (`--load-1`..`--load-5`) and hatching (`--none-fill`) beyond the single `--accent`, because the body heatmap needs five distinguishable load steps.
+- app-standard, language: the language choice is stored in `localStorage` (`fitness-dash:lang`) instead of a server-rendered cookie, because Caddy serves a static SPA shell for offline PWA use.

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { addDays } from '../lib/dates';
-  import { formatCompact, formatDayMonth, formatWhole, plural } from '../lib/format';
+  import { formatCompact, formatDayMonth, formatWhole } from '../lib/format';
+  import { i18n } from '../lib/i18n';
   import type { WeekVolume } from '../lib/model';
   import { linear, niceTicks } from '../lib/scale';
 
@@ -11,6 +12,7 @@
 
   let width = $state(0);
   let active = $state<number | null>(null);
+  const t = $derived(i18n.t);
 
   const ticks = $derived(niceTicks(0, Math.max(...weeks.map((w) => w.volume), 1000)));
   const y = $derived(linear(0, ticks[ticks.length - 1], HEIGHT - M.bottom, M.top));
@@ -30,7 +32,7 @@
     return `M${x0},${base}V${top + r}Q${x0},${top} ${x0 + r},${top}H${x1 - r}Q${x1},${top} ${x1},${top + r}V${base}Z`;
   }
 
-  const range = (w: WeekVolume) => `${formatDayMonth(w.start)} bis ${formatDayMonth(addDays(w.start, 6))}`;
+  const range = (w: WeekVolume) => t.common.range(formatDayMonth(w.start, i18n.lang), formatDayMonth(addDays(w.start, 6), i18n.lang));
 
   function pick(event: PointerEvent) {
     const box = (event.currentTarget as SVGElement).getBoundingClientRect();
@@ -47,8 +49,8 @@
 </script>
 
 <section class="volume" aria-labelledby="volume-title">
-  <h2 id="volume-title" class="section-title">Volumen pro Woche</h2>
-  <p class="section-note">Gewicht × Wiederholungen aller Sätze, letzte {weeks.length} Wochen. Grün ist die laufende Woche.</p>
+  <h2 id="volume-title" class="section-title">{t.volume.title}</h2>
+  <p class="section-note">{t.volume.note(weeks.length)}</p>
 
   <div class="frame" bind:clientWidth={width}>
     {#if width > 0}
@@ -59,7 +61,7 @@
         {width}
         height={HEIGHT}
         role="img"
-        aria-label="Säulendiagramm Volumen pro Woche. Mit Pfeiltasten durch die Wochen gehen."
+        aria-label={t.volume.ariaLabel}
         tabindex="0"
         onpointermove={pick}
         onpointerdown={pick}
@@ -67,46 +69,49 @@
         onkeydown={step}
         onblur={() => (active = null)}
       >
-        {#each ticks as t (t)}
-          <line class="gridline" x1={M.left} x2={width - M.right} y1={Math.round(y(t)) + 0.5} y2={Math.round(y(t)) + 0.5} />
-          <text class="axis-label" x={M.left - 8} y={y(t)} dy="0.32em" text-anchor="end">{formatCompact(t)}</text>
+        {#each ticks as tk (tk)}
+          <line class="gridline" x1={M.left} x2={width - M.right} y1={Math.round(y(tk)) + 0.5} y2={Math.round(y(tk)) + 0.5} />
+          <text class="axis-label" x={M.left - 8} y={y(tk)} dy="0.32em" text-anchor="end">{formatCompact(tk, i18n.lang)}</text>
         {/each}
 
         {#each weeks as w, i (w.start)}
           {#if w.volume > 0}
-            <path class="bar" class:current={i === weeks.length - 1} class:dim={active !== null && active !== i} d={bar(i, w.volume)} />
+            <path class={['bar', i === weeks.length - 1 && 'current', active !== null && active !== i && 'dim']} d={bar(i, w.volume)} />
           {/if}
           {#if (weeks.length - 1 - i) % labelEvery === 0}
-            <text class="axis-label" x={cx(i)} y={HEIGHT - 8} text-anchor="middle">KW {w.week}</text>
+            <text class="axis-label" x={cx(i)} y={HEIGHT - 8} text-anchor="middle">{t.common.week(w.week)}</text>
           {/if}
         {/each}
-
       </svg>
 
       {#if active !== null}
-        {@const w = weeks[active]}
         <div class="tip" style:left="{Math.min(Math.max(cx(active) - 60, 0), width - 150)}px" style:top="-0.5rem" role="status">
-          <strong>{formatWhole(w.volume)} kg</strong>
-          <span>KW {w.week}, {range(w)}</span>
-          <span>{plural(w.workouts, 'Training', 'Trainings')}</span>
+          <strong>{formatWhole(weeks[active].volume, i18n.lang)} {t.units.kg}</strong>
+          <span>{t.common.week(weeks[active].week)}, {range(weeks[active])}</span>
+          <span>{t.common.workouts(weeks[active].workouts)}</span>
         </div>
       {/if}
     {/if}
   </div>
 
   <details class="table-toggle">
-    <summary>Werte als Tabelle</summary>
+    <summary>{t.volume.tableToggle}</summary>
     <table class="data-table">
       <thead>
-        <tr><th>Woche</th><th>Zeitraum</th><th class="num">Trainings</th><th class="num">Volumen</th></tr>
+        <tr>
+          <th>{t.volume.colWeek}</th>
+          <th>{t.volume.colRange}</th>
+          <th class="num">{t.volume.colWorkouts}</th>
+          <th class="num">{t.volume.colVolume}</th>
+        </tr>
       </thead>
       <tbody>
         {#each [...weeks].reverse() as w (w.start)}
           <tr>
-            <td>KW {w.week}</td>
+            <td>{t.common.week(w.week)}</td>
             <td>{range(w)}</td>
             <td class="num">{w.workouts}</td>
-            <td class="num">{formatWhole(w.volume)} kg</td>
+            <td class="num">{formatWhole(w.volume, i18n.lang)} {t.units.kg}</td>
           </tr>
         {/each}
       </tbody>
@@ -116,7 +121,7 @@
 
 <style>
   .volume {
-    margin-top: 3.5rem;
+    margin-top: 0.75rem;
   }
 
   .frame {
@@ -131,7 +136,7 @@
   }
 
   .bar.current {
-    fill: var(--green);
+    fill: var(--accent);
   }
 
   .bar.dim {

@@ -1,21 +1,23 @@
 <script lang="ts">
+  import { i18n } from '../lib/i18n';
   import type { Exercise } from '../lib/model';
   import ExerciseRow from './ExerciseRow.svelte';
 
   let { exercises }: { exercises: Exercise[] } = $props();
+  const t = $derived(i18n.t);
 
-  const title = (e: Exercise) => (e.plan ? `Training ${e.plan}` : 'Ohne Plan');
+  const title = (e: Exercise) => (e.plan ? t.common.workout(e.plan) : t.exercises.noPlan);
   const groups = $derived(
-    [...new Set(exercises.map(title))].map((t) => [t, exercises.filter((e) => title(e) === t)] as const),
+    [...new Set(exercises.map(title))].map((label) => [label, exercises.filter((e) => title(e) === label)] as const),
   );
 </script>
 
 <section class="exercises" aria-labelledby="exercises-title">
-  <h2 id="exercises-title" class="section-title">Übungen</h2>
-  <p class="section-note">Bestwert im letzten Training: schwerstes Gewicht, bei Halteübungen die längste Zeit. Tippe auf eine Übung für den Verlauf.</p>
+  <h2 id="exercises-title" class="section-title">{t.exercises.title}</h2>
+  <p class="section-note">{t.exercises.note}</p>
 
-  {#each groups as [title, list] (title)}
-    <h3 class="group">{title}</h3>
+  {#each groups as [groupTitle, list] (groupTitle)}
+    <h3 class="group">{groupTitle}</h3>
     <ul>
       {#each list as exercise (exercise.id)}
         <ExerciseRow {exercise} />
@@ -26,13 +28,13 @@
 
 <style>
   .exercises {
-    margin-top: 3.5rem;
+    margin-top: 2.5rem;
   }
 
   .group {
-    margin: 1.75rem 0 0.25rem;
-    color: var(--ink-2);
-    font-size: var(--step--1);
+    margin: 1.5rem 0 0.25rem;
+    color: var(--soft);
+    font-size: var(--text-s);
     font-weight: 600;
   }
 </style>

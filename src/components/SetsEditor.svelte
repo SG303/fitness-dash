@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { i18n } from '../lib/i18n';
   import { MAX_SETS } from '../lib/records';
   import type { DraftSet } from '../lib/training';
   import type { Measurement } from '../lib/types';
@@ -12,16 +13,17 @@
   }: { sets: DraftSet[]; measurement: Measurement; onchange: (sets: DraftSet[]) => void; label: string } = $props();
 
   let single = $state(false);
+  const t = $derived(i18n.t);
 
   type Field = 'reps' | 'weight_kg' | 'duration_seconds';
   const fields = $derived<{ key: Field; name: string; unit: string; step: number }[]>(
     measurement === 'duration'
-      ? [{ key: 'duration_seconds', name: 'Dauer', unit: 's', step: 5 }]
+      ? [{ key: 'duration_seconds', name: t.sets.duration, unit: t.units.s, step: 5 }]
       : measurement === 'reps'
-        ? [{ key: 'reps', name: 'Wiederholungen', unit: '×', step: 1 }]
+        ? [{ key: 'reps', name: t.sets.reps, unit: '×', step: 1 }]
         : [
-            { key: 'reps', name: 'Wiederholungen', unit: '×', step: 1 },
-            { key: 'weight_kg', name: 'Gewicht', unit: 'kg', step: 1 },
+            { key: 'reps', name: t.sets.reps, unit: '×', step: 1 },
+            { key: 'weight_kg', name: t.sets.weight, unit: t.units.kg, step: 1 },
           ],
   );
 
@@ -62,17 +64,15 @@
       onchange(sets.slice(0, -drop));
     }
   }
-
-  const sideName = (side?: string) => (side === 'left' ? 'links' : side === 'right' ? 'rechts' : '');
 </script>
 
-<div class="editor" role="group" aria-label="Sätze {label}">
+<div class="editor" role="group" aria-label={t.sets.groupAria(label)}>
   <div class="row">
-    <span class="what">Sätze</span>
+    <span class="what">{t.sets.setsLabel}</span>
     <div class="stepper">
-      <button type="button" onclick={() => count(-1)} disabled={sets.length <= 1} aria-label="Ein Satz weniger">−</button>
+      <button type="button" onclick={() => count(-1)} disabled={sets.length <= 1} aria-label={t.sets.fewerSets}>−</button>
       <output class="figure">{sets.length}</output>
-      <button type="button" onclick={() => count(1)} disabled={sets.length >= MAX_SETS} aria-label="Ein Satz mehr">+</button>
+      <button type="button" onclick={() => count(1)} disabled={sets.length >= MAX_SETS} aria-label={t.sets.moreSets}>+</button>
     </div>
   </div>
   {#if !single}
@@ -80,17 +80,17 @@
       <div class="row">
         <label class="what" for="all-{label}-{f.key}">{f.name}</label>
         <div class="stepper">
-          <button type="button" onclick={() => step(f.key, -f.step)} aria-label="{f.name} weniger">−</button>
+          <button type="button" onclick={() => step(f.key, -f.step)} aria-label={t.sets.less(f.name)}>−</button>
           <input
             id="all-{label}-{f.key}"
             class="figure"
             inputmode={f.key === 'weight_kg' ? 'decimal' : 'numeric'}
-            placeholder={common(f.key) === null && sets.some((s) => s[f.key] !== null) ? 'versch.' : ''}
+            placeholder={common(f.key) === null && sets.some((s) => s[f.key] !== null) ? t.sets.mixedPlaceholder : ''}
             value={common(f.key) ?? ''}
             oninput={(e) => setAll(f.key, parse(e.currentTarget.value, f.key))}
           />
           <span class="unit">{f.unit}</span>
-          <button type="button" onclick={() => step(f.key, f.step)} aria-label="{f.name} mehr">+</button>
+          <button type="button" onclick={() => step(f.key, f.step)} aria-label={t.sets.more(f.name)}>+</button>
         </div>
       </div>
     {/each}
@@ -98,10 +98,10 @@
     <ol class="single">
       {#each sets as s, i (i)}
         <li>
-          <span class="what">Satz {s.set_number}{s.side ? ` ${sideName(s.side)}` : ''}</span>
+          <span class="what">{t.sets.setNumber(s.set_number, s.side)}</span>
           {#each fields as f (f.key)}
             <label class="cell">
-              <span class="visually-hidden">{f.name} Satz {s.set_number}</span>
+              <span class="visually-hidden">{t.sets.fieldForSet(f.name, s.set_number)}</span>
               <input
                 class="figure"
                 inputmode={f.key === 'weight_kg' ? 'decimal' : 'numeric'}
@@ -116,7 +116,7 @@
     </ol>
   {/if}
   <button type="button" class="mode" onclick={() => (single = !single)}>
-    {single ? 'Alle Sätze gleich anpassen' : 'Sätze einzeln anpassen'}
+    {single ? t.sets.editAll : t.sets.editSingle}
   </button>
 </div>
 
@@ -137,8 +137,8 @@
   }
 
   .what {
-    color: var(--ink-2);
-    font-size: var(--step--1);
+    color: var(--soft);
+    font-size: var(--text-s);
   }
 
   .stepper {
@@ -148,12 +148,12 @@
   }
 
   .stepper button {
-    width: 2.75rem;
-    height: 2.75rem;
-    border: 1px solid var(--rule);
-    border-radius: 999px;
-    background: var(--raised);
-    font-size: var(--step-1);
+    width: var(--control);
+    height: var(--control);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-m);
+    background: var(--surface);
+    font-size: var(--text-l);
     line-height: 1;
     cursor: pointer;
   }
@@ -166,13 +166,13 @@
   output,
   input {
     width: 4.25rem;
-    min-height: 2.75rem;
+    min-height: var(--control);
     border: 1px solid transparent;
-    border-radius: 8px;
+    border-radius: var(--radius-s);
     background: transparent;
     color: var(--ink);
     font-family: inherit;
-    font-size: var(--step-2);
+    font-size: var(--text-h2);
     text-align: center;
   }
 
@@ -183,19 +183,19 @@
   }
 
   input {
-    border-color: var(--rule);
+    border-color: var(--line-strong);
     background: var(--bg);
   }
 
   input::placeholder {
-    font-size: var(--step--1);
+    font-size: var(--text-s);
     font-weight: 500;
   }
 
   .unit {
     min-width: 1.5rem;
-    color: var(--ink-3);
-    font-size: var(--step--1);
+    color: var(--soft);
+    font-size: var(--text-s);
   }
 
   .single {
@@ -211,7 +211,7 @@
 
   .cell input {
     width: 4rem;
-    font-size: var(--step-1);
+    font-size: var(--text-l);
   }
 
   .mode {
@@ -219,11 +219,11 @@
     padding: 0.4rem 0;
     border: 0;
     background: none;
-    color: var(--ink-2);
-    font-size: var(--step--1);
+    color: var(--soft);
+    font-size: var(--text-s);
     text-decoration: underline;
-    text-decoration-color: var(--rule);
-    text-underline-offset: 3px;
+    text-decoration-color: var(--soft);
+    text-underline-offset: 4px;
     cursor: pointer;
   }
 </style>

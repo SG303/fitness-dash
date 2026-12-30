@@ -4,7 +4,7 @@
 
 ![fitness-dash training calendar (sample data)](assets/screenshot.png)
 
-<p align="center"><sub>The user interface is in German.</sub></p>
+<p align="center"><sub>The user interface is available in German (de-CH) and English, switchable per device under Settings.</sub></p>
 
 > [!NOTE]
 > Personal project, built with AI coding agents under my supervision. Review the code carefully before you use it.
