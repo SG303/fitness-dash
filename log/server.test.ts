@@ -44,7 +44,9 @@ let server: Server;
 let base: string;
 
 async function start(options: Partial<Options> = {}) {
-  server = createServer(createHandler({ file, origin: ORIGIN, now: () => new Date('2026-12-01T18:00:00.000Z'), ...options }));
+  server = createServer(
+    createHandler({ file, version: '1.1.0', origin: ORIGIN, now: () => new Date('2026-12-01T18:00:00.000Z'), ...options }),
+  );
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
@@ -305,5 +307,43 @@ describe('log service', () => {
     );
     expect(results.map((r) => r.revision).sort()).toEqual([1, 2, 3, 4, 5]);
     expect(Object.keys((await onDisk()).sessions)).toHaveLength(46 + 5);
+  });
+
+  it('reports status and version on /api/health without exposing revision or data', async () => {
+    await start();
+    const res = await fetch(`${base}/api/health`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: 'ok', version: '1.1.0' });
+  });
+
+  it('serves trainingsdaten.json and optional gewichtsdaten.json with private no-cache headers', async () => {
+    const weightFile = join(dir, 'gewichtsdaten.json');
+    await copyFile('sample-data/gewichtsdaten.json', weightFile);
+    await start({ weightFile });
+
+    const training = await fetch(`${base}/data/trainingsdaten.json`);
+    expect(training.status).toBe(200);
+    expect(training.headers.get('content-type')).toBe('application/json; charset=utf-8');
+    expect(training.headers.get('cache-control')).toBe('private, no-cache');
+    expect(await training.text()).toBe(await readFile(file, 'utf8'));
+
+    const weight = await fetch(`${base}/data/gewichtsdaten.json`);
+    expect(weight.status).toBe(200);
+    expect(weight.headers.get('content-type')).toBe('application/json; charset=utf-8');
+    expect(weight.headers.get('cache-control')).toBe('private, no-cache');
+    expect(await weight.text()).toBe(await readFile(weightFile, 'utf8'));
+
+    expect((await fetch(`${base}/data/trainingsdaten.json`, { method: 'POST' })).status).toBe(405);
+    expect((await fetch(`${base}/data/gewichtsdaten.json`, { method: 'POST' })).status).toBe(405);
+
+    await rm(weightFile);
+    expect((await fetch(`${base}/data/gewichtsdaten.json`)).status).toBe(404);
+    await rm(file);
+    expect((await fetch(`${base}/data/trainingsdaten.json`)).status).toBe(404);
+  });
+
+  it('returns 404 for gewichtsdaten.json when WEIGHT_DIR is not configured', async () => {
+    await start({ weightFile: null });
+    expect((await fetch(`${base}/data/gewichtsdaten.json`)).status).toBe(404);
   });
 });

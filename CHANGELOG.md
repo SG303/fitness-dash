@@ -6,6 +6,32 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
+### Added
+
+- Container healthchecks for all three images: `web` (`/healthz`), `log`
+  (`/api/health`, via Node) and `withings` (internal `/health`, via Node).
+- `log` serves `GET /data/trainingsdaten.json` and optional
+  `GET /data/gewichtsdaten.json` (from `WEIGHT_DIR`) with `Cache-Control:
+  private, no-cache`.
+- `APP_URL` accepted as preferred alias alongside `APP_ORIGIN` in the log
+  service.
+- Non-root `1000:1000` user (`app`) and configurable `CADDY_PORT` (default
+  `80`, `8080` in `compose.yaml`) in the web image, plus `/api/internal/*`
+  blocked at Caddy.
+
+### Changed
+
+- Caddy proxies `/data/trainingsdaten.json` and `/data/gewichtsdaten.json`
+  through the log service instead of mounting the data or weight directories
+  directly.
+- `GET /api/health` answers `{"status":"ok","version":"1.1.0"}` without
+  exposing `revision` or other data.
+- `compose.yaml` and `scripts/docker-smoke.sh` run all three containers
+  hardened (`read_only`, `cap_drop: [ALL]`, `no-new-privileges`, `tmpfs`,
+  non-root web on port 8080).
+
 ## [1.0.1] - 2026-12-29
 
 ### Changed
@@ -122,7 +148,8 @@ project uses [Semantic Versioning](https://semver.org/).
 - The app is now called "Fitness-Dash" (headline, browser tab and installed
   app).
 
-[Unreleased]: https://github.com/SG303/fitness-dash/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/SG303/fitness-dash/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/SG303/fitness-dash/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/SG303/fitness-dash/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/SG303/fitness-dash/compare/v0.5.0...v1.0.0
 [0.5.0]: https://github.com/SG303/fitness-dash/compare/v0.4.0...v0.5.0

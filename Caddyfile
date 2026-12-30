@@ -2,7 +2,7 @@
 	admin off
 }
 
-:80 {
+:{$CADDY_PORT:80} {
 	encode zstd gzip
 	header {
 		-Server
@@ -11,11 +11,23 @@
 		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
 	}
 
-	# Only this one file of the mounted data directory is reachable.
+	# Internal liveness check for the web container healthcheck.
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	# Internal service endpoints are never reachable from outside.
+	handle /api/internal/* {
+		respond 404
+	}
+
+	# Training and optional weight data are served by the log service, not from a Caddy bind mount.
 	handle /data/trainingsdaten.json {
-		root * /srv
-		header Cache-Control no-cache
-		file_server
+		reverse_proxy log:8080
+	}
+
+	handle /data/gewichtsdaten.json {
+		reverse_proxy log:8080
 	}
 
 	# Log service: the only writer of trainingsdaten.json.
@@ -24,14 +36,6 @@
 			max_size 300KB
 		}
 		reverse_proxy log:8080
-	}
-
-	# Weight from the optional Withings service; 404 while it has not synced.
-	handle /data/gewichtsdaten.json {
-		root * /srv/weight
-		uri strip_prefix /data
-		header Cache-Control no-cache
-		file_server
 	}
 
 	# Connection page and OAuth callback of the Withings service.

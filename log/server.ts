@@ -16,6 +16,10 @@ import { MAX_BATCH_BYTES, applyRecords, checkBatch, checkFile, revisionOf } from
 export interface Options {
   /** Path of trainingsdaten.json. */
   file: string;
+  /** Optional path of gewichtsdaten.json; null when Withings is not set up. */
+  weightFile?: string | null;
+  /** App version reported by GET /api/health. */
+  version?: string;
   /** The app's origin (scheme, host, port); POSTs from any other origin are refused. Null only for the dev server. */
   origin: string | null;
   /** Writes the new content; replaceable in tests to simulate a failing disk. */
@@ -122,10 +126,27 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
+function sendFileJson(res: ServerResponse, body: Buffer) {
+  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-cache' });
+  res.end(body);
+}
+
+async function readRawFile(path: string | null | undefined): Promise<Buffer> {
+  if (!path) throw new HttpError(404, 'not found');
+  try {
+    return await readFile(path);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') throw new HttpError(404, 'not found');
+    throw new HttpError(503, `data file unreadable (${code})`);
+  }
+}
+
 export function createHandler(options: Options) {
   const write = options.write ?? writeAtomic;
   const flush = options.flush ?? flushFile;
   const now = options.now ?? (() => new Date());
+  const version = options.version ?? 'dev';
   let queue: Promise<unknown> = Promise.resolve();
   let active = 0;
   let idle: (() => void) | null = null;
@@ -179,10 +200,10 @@ export function createHandler(options: Options) {
 
   async function health() {
     try {
-      const data = await readData(options.file);
-      return { status: 200, body: { status: 'ok', revision: revisionOf(data) } };
+      await readData(options.file);
+      return { status: 200, body: { status: 'ok', version } };
     } catch (e) {
-      return { status: 503, body: { status: 'unhealthy', error: (e as Error).message } };
+      return { status: 503, body: { status: 'unhealthy', version, error: (e as Error).message } };
     }
   }
 
@@ -221,6 +242,12 @@ export function createHandler(options: Options) {
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = new URL(req.url ?? '/', 'http://localhost').pathname;
     try {
+      if (path === '/data/trainingsdaten.json' || path === '/data/gewichtsdaten.json') {
+        if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
+        const target = path === '/data/trainingsdaten.json' ? options.file : options.weightFile;
+        sendFileJson(res, await readRawFile(target));
+        return;
+      }
       let result: { status: number; body: unknown };
       if (path === '/api/health' && req.method === 'GET') result = await health();
       else if (path === '/api/records' && req.method === 'POST') result = await postRecords(req);
