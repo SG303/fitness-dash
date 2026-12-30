@@ -1,6 +1,6 @@
-import { daysBetween, isoWeek, addDays, weekStart } from './dates';
-import { currentEntries, own, plansOf, setCount } from './records';
-import type { RawData, RawEntry, RawPlan, RawSet, RawWeightData } from './types';
+import { daysBetween, isoWeek, addDays, weekStart } from './dates.ts';
+import { currentEntries, own, plansOf, setCount } from './records.ts';
+import type { RawData, RawEntry, RawPlan, RawSet, RawWeightData } from './types.ts';
 
 export { setCount };
 /** A week counts towards the streak with at least this many workouts. */

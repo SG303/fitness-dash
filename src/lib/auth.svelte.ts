@@ -23,6 +23,20 @@ export interface BackupStatus {
   keep: number;
 }
 
+export interface ApiKeyInfo {
+  id: number;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface CreatedApiKey {
+  id: number;
+  name: string;
+  key: string;
+  createdAt: string;
+}
+
 export class AuthApiError extends Error {
   status: number;
   code: string;
@@ -48,6 +62,8 @@ class AuthStore {
   /** True when the quiet sign-in sheet is explicitly open on top of the current view. */
   promptOpen = $state(false);
   backup = $state<BackupStatus | null>(null);
+  apiKeys = $state.raw<ApiKeyInfo[]>([]);
+  createdKey = $state<CreatedApiKey | null>(null);
 }
 
 export const auth = new AuthStore();
@@ -172,6 +188,8 @@ export async function logout(): Promise<void> {
   auth.expired = false;
   auth.promptOpen = false;
   auth.backup = null;
+  auth.apiKeys = [];
+  auth.createdKey = null;
 }
 
 export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
@@ -201,4 +219,59 @@ export async function revokeOtherSessions(): Promise<number> {
   if (!res.ok) throw await parseError(res);
   const body = (await res.json()) as { revoked?: number };
   return Number(body.revoked ?? 0);
+}
+
+export async function fetchApiKeys(): Promise<ApiKeyInfo[] | null> {
+  try {
+    const res = await fetch('/api/v1/auth/keys', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (res.status === 401) {
+      markExpired(false);
+      return null;
+    }
+    if (!res.ok) return null;
+    const body = (await res.json()) as { keys?: ApiKeyInfo[] };
+    auth.apiKeys = Array.isArray(body.keys) ? body.keys : [];
+    return auth.apiKeys;
+  } catch {
+    return null;
+  }
+}
+
+export async function createApiKey(name: string): Promise<CreatedApiKey> {
+  const res = await fetch('/api/v1/auth/keys', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (res.status === 401) {
+    markExpired(false);
+    throw await parseError(res);
+  }
+  if (!res.ok) throw await parseError(res);
+  const created = (await res.json()) as CreatedApiKey;
+  auth.createdKey = created;
+  auth.apiKeys = [{ id: created.id, name: created.name, createdAt: created.createdAt, lastUsedAt: null }, ...auth.apiKeys];
+  return created;
+}
+
+export async function revokeApiKey(id: number): Promise<void> {
+  const res = await fetch(`/api/v1/auth/keys/${id}`, {
+    method: 'DELETE',
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (res.status === 401) {
+    markExpired(false);
+    throw await parseError(res);
+  }
+  if (!res.ok) throw await parseError(res);
+  auth.apiKeys = auth.apiKeys.filter((k) => k.id !== id);
+  if (auth.createdKey?.id === id) auth.createdKey = null;
+}
+
+export function dismissCreatedKey(): void {
+  auth.createdKey = null;
 }

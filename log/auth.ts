@@ -20,6 +20,10 @@ export const COOKIE_MAX_AGE_SEC = 400 * 24 * 60 * 60; // 400 days (browser cap)
 export const MIN_PASSWORD_LENGTH = 10;
 export const MAX_PASSWORD_LENGTH = 1024;
 export const USERNAME_RE = /^[a-zA-Z0-9._@-]{1,64}$/;
+export const API_KEY_PREFIX = 'fdash_';
+export const API_KEY_MAX_COUNT = 30;
+export const API_KEY_NAME_MAX = 80;
+export const API_KEY_TOUCH_INTERVAL_MS = 60_000;
 
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
@@ -74,6 +78,81 @@ export function hashToken(token: string): string {
 
 export function newSessionToken(): string {
   return randomBytes(32).toString('base64url');
+}
+
+export function generateApiKey(): string {
+  return `${API_KEY_PREFIX}${randomBytes(32).toString('base64url')}`;
+}
+
+/** Validates an API key name (trimmed 1..80 chars, no control characters). */
+export function normalizeApiKeyName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (trimmed.length < 1 || trimmed.length > API_KEY_NAME_MAX) return null;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return null;
+  }
+  return trimmed;
+}
+
+/**
+ * Parses an Authorization header WITHOUT regular expressions (ReDoS-free).
+ * Returns `{ present: false }` when absent, `{ present: true, token }` when a
+ * well-formed `Bearer fdash_...` token is present, or `{ present: true, token: null }`
+ * when the header is empty, malformed or uses another scheme.
+ */
+export function parseAuthorizationHeader(
+  header: string | string[] | undefined,
+): { present: false } | { present: true; token: string | null } {
+  if (header === undefined) return { present: false };
+  if (Array.isArray(header) || header.length === 0 || header.length > 512) {
+    return { present: true, token: null };
+  }
+  const space = header.indexOf(' ');
+  if (space <= 0) return { present: true, token: null };
+  const scheme = header.slice(0, space);
+  if (scheme.toLowerCase() !== 'bearer') return { present: true, token: null };
+  const token = header.slice(space + 1).trim();
+  if (token.length < API_KEY_PREFIX.length + 16 || token.length > 200) {
+    return { present: true, token: null };
+  }
+  if (!token.startsWith(API_KEY_PREFIX)) return { present: true, token: null };
+  for (let i = 0; i < token.length; i += 1) {
+    const c = token.charCodeAt(i);
+    if (c <= 0x20 || c >= 0x7f) return { present: true, token: null };
+  }
+  return { present: true, token };
+}
+
+export type Principal =
+  | { kind: 'invalid_bearer' }
+  | { kind: 'api_key'; keyId: number; userId: number; username: string }
+  | { kind: 'session'; session: SessionRow }
+  | { kind: 'anonymous' };
+
+/**
+ * Resolves the caller's principal.
+ * Rule: when an Authorization header is present, ONLY the Bearer key counts
+ * (any session cookie is completely ignored). Updates last_used_at at most
+ * once per minute.
+ */
+export function resolvePrincipal(req: IncomingMessage, authDb: AuthDb, now: Date): Principal {
+  const authHeader = parseAuthorizationHeader(req.headers.authorization);
+  if (authHeader.present) {
+    if (!authHeader.token) return { kind: 'invalid_bearer' };
+    const row = authDb.findApiKeyByHash(hashToken(authHeader.token));
+    if (!row) return { kind: 'invalid_bearer' };
+    const nowMs = now.getTime();
+    const lastMs = row.last_used_at ? Date.parse(row.last_used_at) : 0;
+    if (!lastMs || nowMs - lastMs >= API_KEY_TOUCH_INTERVAL_MS) {
+      authDb.touchApiKey(row.id, now.toISOString());
+    }
+    return { kind: 'api_key', keyId: row.id, userId: row.user_id, username: row.username };
+  }
+  const session = resolveSession(req, authDb, now);
+  if (session) return { kind: 'session', session };
+  return { kind: 'anonymous' };
 }
 
 export function setupCodePath(dataDir: string): string {

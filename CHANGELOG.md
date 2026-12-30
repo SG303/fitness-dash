@@ -6,6 +6,31 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-30
+
+### Added
+
+- Read-only API keys (`fdash_` + 32 random bytes, SHA-256 hash stored in
+  `auth.db`, shown once on creation, max 30 per user, `last_used_at` updated at
+  most once per minute, immediate revocation) managed via
+  `GET/POST /api/v1/auth/keys` and `DELETE /api/v1/auth/keys/:id` (browser
+  session only).
+- Versioned `/api/v1/` read endpoints and OpenAPI 3.1.0 specification:
+  `GET /api/v1/training` (alias `/data/trainingsdaten.json`),
+  `GET /api/v1/weight` (alias `/data/gewichtsdaten.json`),
+  `GET /api/v1/summary` (compact training & weight overview built from the
+  shared `src/lib/model.ts`), and `GET /api/v1/openapi.json` generated directly
+  from the route registry (`log/openapi.ts`, single source of truth for route
+  access levels `open`, `read`, `session`).
+- Regex-free `Authorization: Bearer` parsing where Bearer tokens take strict
+  precedence over session cookies: invalid, empty or revoked Bearer tokens
+  always return `401` (even while `AUTH_REQUIRED=false`), and valid read-only
+  keys return `403` on all `session`, write, backup and `/withings/*`
+  (`forward_auth`) routes.
+- Settings (`#mehr`) API keys section (bilingual DE/EN, one-time key reveal
+  with copy button preserved across language switches, double-click submit
+  protection and safe 320 px wrapping for long names).
+
 ## [1.4.0] - 2026-12-30
 
 ### Added
@@ -225,7 +250,8 @@ project uses [Semantic Versioning](https://semver.org/).
 - The app is now called "Fitness-Dash" (headline, browser tab and installed
   app).
 
-[Unreleased]: https://github.com/SG303/fitness-dash/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/SG303/fitness-dash/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/SG303/fitness-dash/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/SG303/fitness-dash/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/SG303/fitness-dash/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/SG303/fitness-dash/compare/v1.1.0...v1.2.0

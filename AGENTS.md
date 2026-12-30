@@ -121,17 +121,24 @@ the GitHub release with the CHANGELOG section as notes.
   TypeScript directly (erasable syntax, no dependencies), importing the rules
   from `src/lib/records.ts`. It reads `DATA_DIR`, optional `WEIGHT_DIR`,
   `APP_URL` (alias `APP_ORIGIN`), `BACKUP_DIR`, `BACKUP_KEEP`, `TZ` and
-  `AUTH_REQUIRED` (default `false` in `1.4.0`), reports
+  `AUTH_REQUIRED` (default `false` in `1.5.0`), reports
   `{"status":"ok","version":"..."}` on `GET /api/health` (checks both
   `trainingsdaten.json` and `auth.db`, no data), serves
-  `/data/trainingsdaten.json` and `/data/gewichtsdaten.json` with
-  `Cache-Control: private, no-store`, and backs Caddy's `forward_auth` on
-  `/withings/*` via `/api/internal/auth-check` (browser session only, blocked
-  externally with `404`). Training writes keep no state in memory: every batch
-  reads the file inside the write lock and writes it atomically (temp file,
-  fsync, rename, fsync of the directory) before answering. It never creates
-  `trainingsdaten.json`. `vite.config.ts` mounts the same handler for
-  `npm run dev`.
+  `/api/v1/training` (alias `/data/trainingsdaten.json`), `/api/v1/weight`
+  (alias `/data/gewichtsdaten.json`), `/api/v1/summary`, `/api/v1/openapi.json`
+  (OpenAPI 3.1.0 generated from `log/openapi.ts`, the single source of truth
+  for public route access levels `open`/`read`/`session`), read-only API keys
+  (`fdash_` + 32 random bytes, SHA-256 stored in `api_keys`, max 30 per user,
+  `last_used_at` throttled to 1×/min, regex-free `Authorization: Bearer`
+  parsing where Bearer overrides cookies and invalid/revoked keys always return
+  `401` even when `AUTH_REQUIRED=false`, while valid read keys return `403` on
+  `session` routes and `/api/internal/auth-check`), and backs Caddy's
+  `forward_auth` on `/withings/*` via `/api/internal/auth-check` (browser
+  session only, blocked externally with `404`). Training writes keep no state
+  in memory: every batch reads the file inside the write lock and writes it
+  atomically (temp file, fsync, rename, fsync of the directory) before
+  answering. It never creates `trainingsdaten.json`. `vite.config.ts` mounts
+  the same handler for `npm run dev`.
 - Gym-safe `401` handling: `src/lib/auth.svelte.ts` tracks session and backup
   status; background refreshes, weight loads and sync loops never pop a modal
   overlay on `401` and never drop outbox records or drafts. During active
@@ -177,5 +184,6 @@ the GitHub release with the CHANGELOG section as notes.
 - app-standard, stack and processes: static Svelte 5 SPA served by Caddy plus separate `log` and optional `withings` Node containers instead of a single SvelteKit `adapter-node` container, because this isolates the internet-facing OAuth sync from the internal log writer and avoids a rewrite.
 - app-standard, database (fixed): `trainingsdaten.json` and `gewichtsdaten.json` stay JSON files (`schema_version` 1) instead of moving into SQLite, because external readers (Hermes), device exports/imports and atomic file backups rely on them. Only auth state (`users`, `sessions`, `api_keys`) lives in `$DATA_DIR/auth.db` via `node:sqlite` (WAL, `foreign_keys = ON`, `user_version` migrations, `VACUUM INTO` backups).
 - app-standard, security headers (fixed): `style-src 'self' 'unsafe-inline'` stays allowed for Svelte transitions and dynamic SVG styles; scripts, fonts and connections stay strictly `'self'`.
+- app-standard, API keys (fixed): read-only keys only (no selectable `write` level), because no external program writes training data.
 - app-standard, colours: the muscle map keeps its five-step green load ramp (`--load-1`..`--load-5`) and hatching (`--none-fill`) beyond the single `--accent`, because the body heatmap needs five distinguishable load steps.
 - app-standard, language: the language choice is stored in `localStorage` (`fitness-dash:lang`) instead of a server-rendered cookie, because Caddy serves a static SPA shell for offline PWA use.

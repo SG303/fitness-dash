@@ -1,5 +1,15 @@
 <script lang="ts">
-  import { AuthApiError, auth, changePassword, logout, revokeOtherSessions } from '../lib/auth.svelte';
+  import {
+    AuthApiError,
+    auth,
+    changePassword,
+    createApiKey,
+    dismissCreatedKey,
+    fetchApiKeys,
+    logout,
+    revokeApiKey,
+    revokeOtherSessions,
+  } from '../lib/auth.svelte';
   import { device, sync } from '../lib/device.svelte';
   import { formatTimestamp } from '../lib/format';
   import { i18n, setLang, type Lang } from '../lib/i18n';
@@ -48,6 +58,70 @@
 
   let logoutBusy = $state(false);
   let confirmLogout = $state(false);
+
+  // API keys state (survives DE <-> EN language switches).
+  let keyName = $state('');
+  let keyBusy = $state(false);
+  let keyErrorCode = $state<string | null>(null);
+  let copied = $state(false);
+  let revokingId = $state<number | null>(null);
+
+  $effect(() => {
+    if (auth.authenticated) {
+      void fetchApiKeys();
+    }
+  });
+
+  const keyErrorText = $derived.by(() => {
+    if (!keyErrorCode) return null;
+    const map = t.auth.errors as Record<string, unknown>;
+    const msg = map[keyErrorCode];
+    return typeof msg === 'string' ? msg : t.auth.errors.generic;
+  });
+
+  async function submitCreateKey(event: SubmitEvent) {
+    event.preventDefault();
+    if (keyBusy) return;
+    keyErrorCode = null;
+    copied = false;
+    const trimmed = keyName.trim();
+    if (!trimmed || trimmed.length > 80) {
+      keyErrorCode = 'invalid_key_name';
+      return;
+    }
+    keyBusy = true;
+    try {
+      await createApiKey(trimmed);
+      keyName = '';
+    } catch (e) {
+      keyErrorCode = e instanceof AuthApiError ? e.code : 'network';
+    } finally {
+      keyBusy = false;
+    }
+  }
+
+  async function copyCreatedKey() {
+    if (!auth.createdKey) return;
+    try {
+      await navigator.clipboard.writeText(auth.createdKey.key);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+  }
+
+  async function handleRevokeKey(id: number) {
+    if (revokingId !== null) return;
+    revokingId = id;
+    keyErrorCode = null;
+    try {
+      await revokeApiKey(id);
+    } catch (e) {
+      keyErrorCode = e instanceof AuthApiError ? e.code : 'network';
+    } finally {
+      revokingId = null;
+    }
+  }
 
   const pwErrorText = $derived.by(() => {
     if (!pwErrorCode) return null;
@@ -267,6 +341,84 @@
     </div>
   {/if}
 
+  {#if auth.authenticated}
+    <div class="group">
+      <h2 class="label">{t.auth.keys.title}</h2>
+      <p class="note">{t.auth.keys.note}</p>
+
+      {#if auth.createdKey}
+        <div class="key-once" role="status">
+          <p class="warn-title">{t.auth.keys.onceTitle}</p>
+          <p class="note">{t.auth.keys.onceHint}</p>
+          <code class="key-token">{auth.createdKey.key}</code>
+          <div class="actions">
+            <button type="button" class="primary" onclick={copyCreatedKey}>
+              {copied ? t.auth.keys.copiedBtn : t.auth.keys.copyBtn}
+            </button>
+            <button
+              type="button"
+              class="link"
+              onclick={() => {
+                dismissCreatedKey();
+                copied = false;
+              }}
+            >
+              {t.auth.keys.closeOnceBtn}
+            </button>
+          </div>
+        </div>
+      {/if}
+
+      <form class="key-form" onsubmit={submitCreateKey} novalidate>
+        <div class="field">
+          <label for="api-key-name">{t.auth.keys.nameLabel}</label>
+          <input
+            id="api-key-name"
+            type="text"
+            maxlength="80"
+            placeholder={t.auth.keys.namePlaceholder}
+            bind:value={keyName}
+          />
+        </div>
+        {#if keyErrorText}
+          <p class="error" role="alert">{keyErrorText}</p>
+        {/if}
+        <div class="actions">
+          <button type="submit" class="outline" disabled={keyBusy}>
+            {keyBusy ? t.auth.keys.creatingBtn : t.auth.keys.createBtn}
+          </button>
+          <span class="hint">{t.auth.keys.count(auth.apiKeys.length, 30)}</span>
+        </div>
+      </form>
+
+      {#if auth.apiKeys.length === 0}
+        <p class="note">{t.auth.keys.empty}</p>
+      {:else}
+        <ul class="key-list">
+          {#each auth.apiKeys as item (item.id)}
+            <li class="key-row">
+              <div class="key-meta">
+                <strong class="key-name">{item.name}</strong>
+                <span class="key-dates">
+                  {t.auth.keys.createdAt(formatTimestamp(item.createdAt, tz))} ·
+                  {item.lastUsedAt ? t.auth.keys.lastUsedAt(formatTimestamp(item.lastUsedAt, tz)) : t.auth.keys.neverUsed}
+                </span>
+              </div>
+              <button
+                type="button"
+                class="danger"
+                disabled={revokingId !== null}
+                onclick={() => handleRevokeKey(item.id)}
+              >
+                {revokingId === item.id ? t.auth.keys.revokingBtn : t.auth.keys.revokeBtn}
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  {/if}
+
   {#if auth.backup}
     <div class="group">
       <h2 class="label">{t.more.backupsTitle}</h2>
@@ -318,6 +470,7 @@
   .more {
     display: grid;
     gap: 2rem;
+    min-width: 0;
   }
 
   .group {
@@ -325,6 +478,7 @@
     gap: 0.65rem;
     padding-top: 1.5rem;
     border-top: 1px solid var(--line);
+    min-width: 0;
   }
 
   .label {
@@ -424,6 +578,75 @@
     font-size: var(--text-s);
     font-weight: 600;
     color: var(--ink);
+  }
+
+  .key-once {
+    display: grid;
+    gap: 0.65rem;
+    padding: 1rem;
+    border-left: 3px solid var(--accent);
+    border-radius: 0 var(--radius-s) var(--radius-s) 0;
+    background: var(--surface);
+    max-width: var(--measure);
+    min-width: 0;
+  }
+
+  .key-token {
+    display: block;
+    padding: 0.65rem 0.75rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-s);
+    background: var(--bg);
+    color: var(--ink);
+    font-size: var(--text-s);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    user-select: all;
+  }
+
+  .key-form {
+    display: grid;
+    gap: 0.65rem;
+    max-width: 24rem;
+    min-width: 0;
+  }
+
+  .key-list {
+    display: grid;
+    border-top: 1px solid var(--line);
+    min-width: 0;
+  }
+
+  .key-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.85rem 0;
+    border-bottom: 1px solid var(--line);
+    min-width: 0;
+  }
+
+  .key-meta {
+    display: grid;
+    gap: 0.2rem;
+    flex: 1 1 12rem;
+    min-width: 0;
+  }
+
+  .key-name {
+    font-size: var(--text-s);
+    font-weight: 600;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .key-dates {
+    color: var(--soft);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
   }
 
   .ext {

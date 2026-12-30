@@ -78,12 +78,12 @@ example `https://fitness.example.com`); the log service refuses records from
 any other origin and does not start without it.
 
 The dashboard listens on all interfaces on `PORT` (default 8090). Login is
-built in and optional by default in `1.4.0` (`AUTH_REQUIRED=false`, so existing
-read clients keep working until API keys are rolled out); set
-`AUTH_REQUIRED=true` to require sign-in for all data, write, backup and
-`/withings/*` routes. Never expose the container port directly on an untrusted
-network; in production, keep [Tailnet-only access](#tailnet-only-access) in
-place in addition to login.
+built in and optional by default in `1.5.0` (`AUTH_REQUIRED=false`, so existing
+read clients keep working until API keys are configured); set
+`AUTH_REQUIRED=true` to require sign-in (or a read-only API key on read routes)
+for all data, write, backup and `/withings/*` routes. Never expose the
+container port directly on an untrusted network; in production, keep
+[Tailnet-only access](#tailnet-only-access) in place in addition to login.
 
 ### Account & login
 
@@ -96,6 +96,14 @@ place in addition to login.
   (`fitness_dash_session`, 90-day server inactivity expiry) and Caddy guards
   `/withings/*` (including `/withings/callback`) through `forward_auth` against
   `/api/internal/auth-check`.
+- **API keys (read-only):** Under Settings (`#mehr`), signed-in users can
+  create up to 30 read-only API keys (`fdash_…`, shown once, only SHA-256
+  stored in `auth.db`, revocable immediately). Programs send
+  `Authorization: Bearer <key>` to read `/api/v1/training` (alias
+  `/data/trainingsdaten.json`), `/api/v1/weight` (alias
+  `/data/gewichtsdaten.json`), `/api/v1/summary` and `/api/v1/openapi.json`.
+  Read-only keys cannot write records, manage the account or access
+  `/withings/*` (`403`); invalid or revoked Bearer headers always return `401`.
 - **Password reset:** On the server, reset a forgotten password and sign out
   all active sessions with:
 
@@ -108,10 +116,16 @@ place in addition to login.
 - `GET /api/health`: 200 with `{"status":"ok","version":"..."}` when both
   `trainingsdaten.json` and `auth.db` are healthy, else 503 (used as the
   container healthcheck; never exposes data).
-- `GET /data/trainingsdaten.json` and `GET /data/gewichtsdaten.json`: serve the
-  training file from `DATA_DIR` and the optional weight file from `WEIGHT_DIR`
-  with `Cache-Control: private, no-store` (401 when `AUTH_REQUIRED=true` and
-  unauthenticated; 404 when missing).
+- `GET /api/v1/training` (alias `/data/trainingsdaten.json`) and
+  `GET /api/v1/weight` (alias `/data/gewichtsdaten.json`): serve the training
+  file from `DATA_DIR` and the optional weight file from `WEIGHT_DIR` with
+  `Cache-Control: private, no-store` (session or read-only Bearer key when
+  `AUTH_REQUIRED=true`; 404 when missing).
+- `GET /api/v1/summary`: compact JSON summary (streak, monthly workouts, weekly
+  volume, average duration, last workout, next plan and optional weight trend)
+  for external tools such as Hermes or dashboards.
+- `GET /api/v1/openapi.json`: OpenAPI 3.1.0 specification generated directly from
+  the service's route registry (`log/openapi.ts`).
 - `POST /api/records` (alias `POST /api/v1/records`): a batch
   `{ "base_revision", "recovery"?, "records" }` of at most 100 records and
   256 KB; the records and their rules are in `src/lib/records.ts`. The answer

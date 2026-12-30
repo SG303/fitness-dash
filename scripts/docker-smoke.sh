@@ -202,6 +202,58 @@ docker exec -e COOKIE="$COOKIE" "$LOG" node -e '
 '
 echo "ok: auth.db, session, backups and Caddy forward_auth (/withings/*) survived restart"
 
+# Create a read-only API key through Caddy, verify /api/v1/* read access, 403 on write & /withings/*, and immediate revoke.
+docker exec -e COOKIE="$COOKIE" "$LOG" node -e '
+(async () => {
+  const base = "http://fitness-dash-smoke-web:8080";
+  const createdRes = await fetch(base + "/api/v1/auth/keys", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:8080", Cookie: process.env.COOKIE },
+    body: JSON.stringify({ name: "smoke-reader" }),
+  });
+  if (createdRes.status !== 201) { console.error("key create failed", createdRes.status, await createdRes.text()); process.exit(1); }
+  const { id, key } = await createdRes.json();
+  if (!key || !key.startsWith("fdash_")) { console.error("unexpected key format"); process.exit(1); }
+
+  const bearer = { Authorization: "Bearer " + key };
+  for (const [path, needle] of [
+    ["/api/v1/summary", "\"weekStreak\""],
+    ["/api/v1/training", "\"schema_version\""],
+    ["/api/v1/weight", "\"measurements\""],
+    ["/api/v1/openapi.json", "\"openapi\":\"3.1.0\""],
+  ]) {
+    const res = await fetch(base + path, { headers: bearer });
+    const text = await res.text();
+    if (res.status !== 200 || !text.includes(needle)) {
+      console.error("FAIL read key on", path, res.status, text.slice(0, 200));
+      process.exit(1);
+    }
+  }
+
+  // Read-only key must be refused with 403 on /withings/* (via Caddy forward_auth) and POST /api/v1/records.
+  const withingsRes = await fetch(base + "/withings/", { headers: bearer });
+  if (withingsRes.status !== 403) { console.error("expected 403 on /withings/ with read key, got", withingsRes.status); process.exit(1); }
+
+  const writeRes = await fetch(base + "/api/v1/records", {
+    method: "POST",
+    headers: { ...bearer, "Content-Type": "application/json" },
+    body: JSON.stringify({ base_revision: 0, records: [] }),
+  });
+  if (writeRes.status !== 403) { console.error("expected 403 on POST /api/v1/records with read key, got", writeRes.status); process.exit(1); }
+
+  // Revoke key and verify immediate 401.
+  const delRes = await fetch(base + "/api/v1/auth/keys/" + id, {
+    method: "DELETE",
+    headers: { Origin: "http://127.0.0.1:8080", Cookie: process.env.COOKIE },
+  });
+  if (delRes.status !== 200) { console.error("key revoke failed", delRes.status); process.exit(1); }
+
+  const revokedRes = await fetch(base + "/api/v1/summary", { headers: bearer });
+  if (revokedRes.status !== 401) { console.error("expected 401 after revoke, got", revokedRes.status); process.exit(1); }
+})();
+'
+echo "ok: read-only API key works on /api/v1/*, gets 403 on /withings/* and writes, and revokes immediately"
+
 # 3. Legacy compatibility mode: web started without CADDY_PORT (default :80) as on old Compose files.
 docker run -d --name "$WEB_LEGACY" --network "$PREFIX" \
 	--read-only --tmpfs /config --tmpfs /data \
