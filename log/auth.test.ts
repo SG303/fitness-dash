@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SESSION_COOKIE, ensureSetupCode } from './auth.ts';
-import { BackupManager, MIGRATIONS, openAuthDb, verifySqliteIntegrity } from './db.ts';
+import { BackupManager, MIGRATIONS, ensureVersionBackup, openAuthDb, verifySqliteIntegrity } from './db.ts';
 import { runResetPassword } from './reset-password.ts';
 import { createHandler, readData, type Options } from './server.ts';
 
@@ -26,9 +26,8 @@ async function start(options: Partial<Options> = {}) {
     file,
     dataDir: dir,
     weightFile,
-    version: '1.4.0',
+    version: '1.6.0',
     origin: ORIGIN,
-    authRequired: true,
     now: () => clock,
     ...options,
   });
@@ -345,32 +344,99 @@ describe('auth wall, setup, rate limit, cookies and races', () => {
   });
 });
 
-describe('auth.db migrations, pre-migration backup and daily backups', () => {
-  it('backs up auth.db before pending migrations and aborts startup if backup fails', async () => {
+describe('auth.db migrations, pre-migration backup, pre-version backup and daily backups', () => {
+  it('backs up auth.db before pending v1 -> v2 migration and aborts startup if backup fails', async () => {
     const dbPath = join(dir, 'auth.db');
     const backupDir = join(dir, 'backups');
 
-    // Create v1 database.
-    const v1 = openAuthDb(dbPath, { backupDir, now: () => clock });
+    // Create a v1 database (as in 1.5.0).
+    const v1 = openAuthDb(dbPath, { backupDir, migrations: MIGRATIONS.slice(0, 1), now: () => clock });
     v1.close();
 
     // Attempt v1 -> v2 migration with an unwritable backupDir (a regular file): must abort!
     const blocker = join(dir, 'not-a-dir');
     await writeFile(blocker, 'block');
-    const v2Migrations = [
-      ...MIGRATIONS,
-      { version: 2, sql: 'CREATE TABLE test_v2 (id INTEGER PRIMARY KEY);' },
-    ];
-    expect(() => openAuthDb(dbPath, { backupDir: blocker, migrations: v2Migrations, now: () => clock })).toThrow();
+    expect(() => openAuthDb(dbPath, { backupDir: blocker, migrations: MIGRATIONS, now: () => clock })).toThrow();
 
-    // Now migrate with valid backupDir: creates integrity-checked pre-migration backup and applies v2.
-    const v2 = openAuthDb(dbPath, { backupDir, migrations: v2Migrations, now: () => clock });
+    // Now migrate with valid backupDir: creates integrity-checked pre-migration backup and applies v2 (app_meta).
+    const v2 = openAuthDb(dbPath, { backupDir, migrations: MIGRATIONS, now: () => clock });
     v2.ping();
+    expect(v2.existedBeforeOpen).toBe(true);
+    expect(v2.getMeta('last_version')).toBeNull();
     v2.close();
     const backupFiles = await readdir(backupDir);
     const pre = backupFiles.find((f) => f.startsWith('pre-migration-v1-to-v2-'));
     expect(pre).toBeDefined();
     expect(verifySqliteIntegrity(join(backupDir, pre!))).toBe(true);
+  });
+
+  it('creates a verified pre-version backup on version change, skips same-version restarts, and aborts on failure', async () => {
+    const dbPath = join(dir, 'auth.db');
+    const backupDir = join(dir, 'backups');
+
+    // 1. Fresh DB on 1.5.0: records last_version without creating a pre-version snapshot.
+    const fresh = openAuthDb(dbPath, { backupDir, now: () => clock });
+    const firstRun = await ensureVersionBackup({
+      authDb: fresh,
+      currentVersion: '1.5.0',
+      trainingFile: file,
+      readTrainingData: readData,
+      backupDir,
+      now: () => clock,
+    });
+    expect(firstRun.backedUp).toBe(false);
+    expect(fresh.getMeta('last_version')).toBe('1.5.0');
+    fresh.close();
+
+    // 2. Upgrade 1.5.0 -> 1.6.0 with unwritable backupDir: MUST fail and leave last_version at 1.5.0!
+    const blocker = join(dir, 'not-a-dir');
+    await writeFile(blocker, 'block');
+    const failing = openAuthDb(dbPath, { backupDir, now: () => clock });
+    await expect(
+      ensureVersionBackup({
+        authDb: failing,
+        currentVersion: '1.6.0',
+        trainingFile: file,
+        readTrainingData: readData,
+        backupDir: blocker,
+        now: () => clock,
+      }),
+    ).rejects.toThrow();
+    expect(failing.getMeta('last_version')).toBe('1.5.0');
+    failing.close();
+
+    // 3. Upgrade 1.5.0 -> 1.6.0 with valid backupDir: writes verified pre-version backup and updates last_version.
+    const upgraded = openAuthDb(dbPath, { backupDir, now: () => clock });
+    const upRes = await ensureVersionBackup({
+      authDb: upgraded,
+      currentVersion: '1.6.0',
+      trainingFile: file,
+      readTrainingData: readData,
+      backupDir,
+      now: () => clock,
+    });
+    expect(upRes.backedUp).toBe(true);
+    expect(upRes.previousVersion).toBe('1.5.0');
+    expect(upRes.dir).toBeTruthy();
+    expect(verifySqliteIntegrity(join(upRes.dir!, 'auth.db'))).toBe(true);
+    expect(JSON.parse(await readFile(join(upRes.dir!, 'trainingsdaten.json'), 'utf8')).schema_version).toBe(1);
+    expect(upgraded.getMeta('last_version')).toBe('1.6.0');
+    upgraded.close();
+
+    // 4. Normal restart on the same version (1.6.0): must NOT create another pre-version backup.
+    const preCountBefore = (await readdir(backupDir)).filter((f) => f.startsWith('pre-version-')).length;
+    const restarted = openAuthDb(dbPath, { backupDir, now: () => clock });
+    const sameRes = await ensureVersionBackup({
+      authDb: restarted,
+      currentVersion: '1.6.0',
+      trainingFile: file,
+      readTrainingData: readData,
+      backupDir,
+      now: () => clock,
+    });
+    expect(sameRes.backedUp).toBe(false);
+    expect((await readdir(backupDir)).filter((f) => f.startsWith('pre-version-'))).toHaveLength(preCountBefore);
+    restarted.close();
   });
 
   it('creates verified daily backups, prunes beyond keep, and never deletes old backups on failure', async () => {

@@ -6,6 +6,28 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-30
+
+### Added
+
+- Schema migration `v2` (`app_meta` table) and mandatory verified pre-version
+  backups (`pre-version-<old>-to-<new>-<stamp>`) before starting a new app
+  version against an existing database (contains integrity-checked `auth.db`
+  and validated `trainingsdaten.json`; aborts startup if the backup fails;
+  same-version restarts do not create extra copies).
+
+### Changed
+
+- Built-in authentication is now required by default (`AUTH_REQUIRED=true` in
+  `log/main.ts`, `log/server.ts`, `compose.yaml` and `.env.example`; explicit
+  `AUTH_REQUIRED=false` remains supported for local development or rollback).
+- Final `web` image hardening: `Dockerfile` now runs as `USER 1000:1000` with
+  `ENV CADDY_PORT=8080`, `EXPOSE 8080` and healthcheck on `:8080`, and
+  `Caddyfile` defaults to `:{$CADDY_PORT:8080}`.
+- End-to-end Playwright suite and `scripts/docker-smoke.sh` run against the
+  real default configuration (`AUTH_REQUIRED=true`, default non-root web image
+  on port `8080`).
+
 ## [1.5.0] - 2026-12-30
 
 ### Added
@@ -250,7 +272,8 @@ project uses [Semantic Versioning](https://semver.org/).
 - The app is now called "Fitness-Dash" (headline, browser tab and installed
   app).
 
-[Unreleased]: https://github.com/SG303/fitness-dash/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/SG303/fitness-dash/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/SG303/fitness-dash/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/SG303/fitness-dash/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/SG303/fitness-dash/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/SG303/fitness-dash/compare/v1.2.0...v1.3.0

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { ensureSetupCode } from './auth.ts';
-import { BackupManager, openAuthDb, type AuthDb } from './db.ts';
+import { BackupManager, ensureVersionBackup, openAuthDb, type AuthDb } from './db.ts';
 import { createHandler, readData } from './server.ts';
 
 const PORT = 8080;
@@ -16,7 +16,7 @@ const RAW_ORIGIN = process.env.APP_URL?.trim() || process.env.APP_ORIGIN?.trim()
 const BACKUP_DIR = process.env.BACKUP_DIR?.trim() || join(DATA_DIR, 'backups');
 const RAW_BACKUP_KEEP = process.env.BACKUP_KEEP?.trim() || '14';
 const TZ = process.env.TZ?.trim() || 'Europe/Zurich';
-const RAW_AUTH_REQUIRED = process.env.AUTH_REQUIRED?.trim() || 'false';
+const RAW_AUTH_REQUIRED = process.env.AUTH_REQUIRED?.trim() || 'true';
 
 /** Only a plain http(s) origin: scheme, host and optional port, no path or query. */
 function parseOrigin(value: string): string | null {
@@ -65,6 +65,26 @@ try {
   authDb = openAuthDb(AUTH_DB_PATH, { backupDir: BACKUP_DIR });
 } catch (e) {
   console.error(`${new Date().toISOString()} FATAL failed to open ${AUTH_DB_PATH}: ${(e as Error).message}`);
+  process.exit(1);
+}
+
+// Mandatory pre-version backup whenever a new app version starts against an existing database.
+try {
+  const versionBackup = await ensureVersionBackup({
+    authDb,
+    currentVersion: VERSION,
+    trainingFile: FILE,
+    readTrainingData: readData,
+    backupDir: BACKUP_DIR,
+  });
+  if (versionBackup.backedUp) {
+    console.log(
+      `${new Date().toISOString()} INFO Pre-version backup created (${versionBackup.previousVersion ?? 'unknown'} -> ${VERSION})`,
+    );
+  }
+} catch (e) {
+  console.error(`${new Date().toISOString()} FATAL pre-version backup failed: ${(e as Error).message}`);
+  authDb.close();
   process.exit(1);
 }
 

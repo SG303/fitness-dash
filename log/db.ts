@@ -91,6 +91,15 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX idx_api_keys_user_id ON api_keys(user_id);
     `,
   },
+  {
+    version: 2,
+    sql: `
+      CREATE TABLE app_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 function escapeSqlString(value: string): string {
@@ -140,11 +149,26 @@ export interface OpenAuthDbOptions {
 
 export class AuthDb {
   readonly path: string;
+  readonly existedBeforeOpen: boolean;
   private db: DatabaseSync;
 
-  constructor(path: string, db: DatabaseSync) {
+  constructor(path: string, db: DatabaseSync, existedBeforeOpen = false) {
     this.path = path;
     this.db = db;
+    this.existedBeforeOpen = existedBeforeOpen;
+  }
+
+  /** Reads a metadata value from app_meta (or null if unset). */
+  getMeta(key: string): string | null {
+    const row = this.db.prepare('SELECT value FROM app_meta WHERE key = ?').get(key) as { value?: string } | undefined;
+    return typeof row?.value === 'string' ? row.value : null;
+  }
+
+  /** Stores or updates a metadata value in app_meta. */
+  setMeta(key: string, value: string): void {
+    this.db
+      .prepare('INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .run(key, value);
   }
 
   /** Lightweight liveness check used by GET /api/health. */
@@ -421,7 +445,7 @@ export function openAuthDb(dbPath: string, options: OpenAuthDbOptions): AuthDb {
       }
     }
 
-    return new AuthDb(dbPath, db);
+    return new AuthDb(dbPath, db, existed);
   } catch (e) {
     db.close();
     throw e;
@@ -659,6 +683,69 @@ export class BackupManager {
     }
     return this.getStatus();
   }
+}
+
+function sanitizeVersionTag(version: string): string {
+  return version.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 40) || 'unknown';
+}
+
+export interface EnsureVersionBackupOptions {
+  authDb: AuthDb;
+  currentVersion: string;
+  trainingFile: string;
+  readTrainingData: (path: string) => Promise<Record<string, unknown>>;
+  backupDir: string;
+  now?: () => Date;
+}
+
+/**
+ * Ensures a verified pre-version backup (auth.db via VACUUM INTO + integrity_check
+ * and validated trainingsdaten.json) is written before starting a new app version
+ * against an existing database. Throws (aborting startup) if the backup fails.
+ * Restarts on the same version do not create duplicate pre-version snapshots.
+ */
+export async function ensureVersionBackup(
+  options: EnsureVersionBackupOptions,
+): Promise<{ backedUp: boolean; previousVersion: string | null; dir: string | null }> {
+  const previousVersion = options.authDb.getMeta('last_version');
+  if (previousVersion === options.currentVersion) {
+    return { backedUp: false, previousVersion, dir: null };
+  }
+
+  // Brand-new installation (auth.db did not exist yet): record version without an empty pre-upgrade backup.
+  if (!options.authDb.existedBeforeOpen && previousVersion === null) {
+    options.authDb.setMeta('last_version', options.currentVersion);
+    return { backedUp: false, previousVersion: null, dir: null };
+  }
+
+  const now = options.now ?? (() => new Date());
+  const fromTag = sanitizeVersionTag(previousVersion ?? 'unknown');
+  const toTag = sanitizeVersionTag(options.currentVersion);
+  const stamp = formatBackupStamp(now());
+  const finalName = `pre-version-${fromTag}-to-${toTag}-${stamp}`;
+  const finalDir = join(options.backupDir, finalName);
+  const tempDir = join(options.backupDir, `.tmp-${finalName}-${randomBytes(4).toString('hex')}`);
+
+  try {
+    await mkdir(options.backupDir, { recursive: true });
+    await mkdir(tempDir, { recursive: true });
+
+    const training = await options.readTrainingData(options.trainingFile);
+    await writeAtomicFile(join(tempDir, 'trainingsdaten.json'), `${JSON.stringify(training, null, 2)}\n`);
+    options.authDb.vacuumInto(join(tempDir, 'auth.db'));
+
+    if (existsSync(finalDir)) {
+      await rm(finalDir, { recursive: true, force: true });
+    }
+    await rename(tempDir, finalDir);
+    await syncDir(options.backupDir);
+  } catch (e) {
+    await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+    throw e;
+  }
+
+  options.authDb.setMeta('last_version', options.currentVersion);
+  return { backedUp: true, previousVersion, dir: finalDir };
 }
 
 function sanitizeError(err: unknown): string {

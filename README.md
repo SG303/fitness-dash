@@ -69,29 +69,28 @@ its own, and Caddy has no mount to the data or weight directories. The data
 directory must belong to uid 1000 and must already contain
 `trainingsdaten.json` (for a fresh start, copy `sample-data/trainingsdaten.json`):
 the log service never creates the file and reports itself unhealthy while it
-is missing or broken. All containers run with `read_only`, `cap_drop: [ALL]`,
-`no-new-privileges` and container healthchecks (`compose.yaml` runs Caddy as
-uid 1000 on internal port 8080 via `CADDY_PORT=8080`).
+is missing or broken. All three containers run non-root (`uid 1000`) with
+`read_only`, `cap_drop: [ALL]`, `no-new-privileges` and container healthchecks
+(the web image runs as `USER 1000:1000` on internal port `8080`).
 
 `APP_URL` (or `APP_ORIGIN`) is the exact origin the app is opened from (for
 example `https://fitness.example.com`); the log service refuses records from
 any other origin and does not start without it.
 
-The dashboard listens on all interfaces on `PORT` (default 8090). Login is
-built in and optional by default in `1.5.0` (`AUTH_REQUIRED=false`, so existing
-read clients keep working until API keys are configured); set
-`AUTH_REQUIRED=true` to require sign-in (or a read-only API key on read routes)
-for all data, write, backup and `/withings/*` routes. Never expose the
-container port directly on an untrusted network; in production, keep
-[Tailnet-only access](#tailnet-only-access) in place in addition to login.
+The dashboard listens on all interfaces on `PORT` (default 8090). Built-in
+login is enabled by default (`AUTH_REQUIRED=true`): all data, write, backup and
+`/withings/*` routes require either a browser session or (on read routes) a
+read-only API key. Never expose the container port directly on an untrusted
+network; in production, keep [Tailnet-only access](#tailnet-only-access) in
+place in addition to login.
 
 ### Account & login
 
 - **First setup:** While no user exists in `auth.db`, the log service writes a
   one-time setup code to `$DATA_DIR/setup-code` (mode `0600`) and logs only its
-  path (never the code). Open `#mehr` (or the lock screen when
-  `AUTH_REQUIRED=true`), enter the code with a username and password (at least
-  10 characters), and the file is deleted immediately after setup.
+  path (never the code). Open the dashboard, enter the code with a username and
+  password (at least 10 characters), and the file is deleted immediately after
+  setup.
 - **Sessions & Withings:** Sign-in sets an `HttpOnly`, `SameSite=Lax` cookie
   (`fitness_dash_session`, 90-day server inactivity expiry) and Caddy guards
   `/withings/*` (including `/withings/callback`) through `forward_auth` against
@@ -133,16 +132,17 @@ container port directly on an untrusted network; in production, keep
   its `revision`. When the file on disk has a lower `revision` than
   `base_revision`, the server was restored from a backup and answers 409
   without writing.
-- **Daily backups:** Every day at `03:00` in `TZ` (default `Europe/Zurich`,
-  plus a catch-up run on start if the latest snapshot is older than 24 h), the
-  log service creates a timestamped snapshot in `BACKUP_DIR` (default
-  `/data/backups`) containing an integrity-checked `auth.db` (`VACUUM INTO` +
-  `PRAGMA integrity_check`) and a validated copy of `trainingsdaten.json`,
-  keeping the latest `BACKUP_KEEP` (default `14`) snapshots. Pending database
-  migrations always write a pre-migration backup first and abort startup if it
-  fails. Settings (`#mehr`) show the last backup timestamp and status.
-  Not included in these backups: the separate Withings volume
-  (`gewichtsdaten.json` and OAuth tokens in `withings-state`) and `.env`.
+- **Daily & pre-upgrade backups:** Every day at `03:00` in `TZ` (default
+  `Europe/Zurich`, plus a catch-up run on start if the latest snapshot is older
+  than 24 h), the log service creates a timestamped snapshot in `BACKUP_DIR`
+  (default `/data/backups`) containing an integrity-checked `auth.db`
+  (`VACUUM INTO` + `PRAGMA integrity_check`) and a validated copy of
+  `trainingsdaten.json`, keeping the latest `BACKUP_KEEP` (default `14`) daily
+  snapshots. Pending database migrations and startups on a new app version
+  always write a verified backup first (`pre-migration-*` / `pre-version-*`)
+  and abort startup if it fails. Settings (`#mehr`) show the last backup
+  timestamp and status. Not included in these backups: the separate Withings
+  volume (`gewichtsdaten.json` and OAuth tokens in `withings-state`) and `.env`.
 
 Every write to `trainingsdaten.json` goes to a temp file next to the data file,
 is synced to disk and renamed over it, so backups always see a complete file.
@@ -159,8 +159,9 @@ To restore from a snapshot in `BACKUP_DIR`:
 
 ### Tailnet-only access
 
-The app has no login. In production it must only be reachable from your
-tailnet, enforced at the reverse proxy in front of Caddy. With Traefik:
+Even with built-in login enabled, the app is designed for private use and must
+only be reachable from your tailnet, enforced at the reverse proxy in front of
+Caddy. With Traefik:
 
 - An IP allowlist middleware with `100.64.0.0/10` and `fd7a:115c:a1e0::/48`
   on every router that targets the web service (HTTPS and any plain-HTTP

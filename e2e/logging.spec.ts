@@ -1,4 +1,12 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+
+const STATE_DIR = process.env.E2E_TEMP_DIR || join(tmpdir(), 'fitness-dash-e2e-state');
+const ORIGIN = 'http://127.0.0.1:4173';
+const USER = 'archer';
+const PASSWORDS = ['gym-secret-pass-2', 'gym-secret-pass-1'];
 
 interface File {
   revision?: number;
@@ -9,8 +17,33 @@ interface File {
 
 const server = async (page: Page): Promise<File> => (await page.request.get('/data/trainingsdaten.json')).json();
 
-/** Opens the app and waits until the log service switched logging on. */
+async function ensureSignedIn(page: Page) {
+  const session = await (await page.request.get('/api/v1/auth/session')).json();
+  if (session.authenticated || !session.authRequired) return;
+  if (session.setupRequired) {
+    const codeFile = join(STATE_DIR, 'setup-code');
+    expect(existsSync(codeFile)).toBe(true);
+    const code = readFileSync(codeFile, 'utf8').trim();
+    const res = await page.request.post('/api/v1/auth/setup', {
+      headers: { Origin: ORIGIN },
+      data: { code, username: USER, password: PASSWORDS[0] },
+    });
+    expect(res.status()).toBe(201);
+    return;
+  }
+  for (const password of PASSWORDS) {
+    const res = await page.request.post('/api/v1/auth/login', {
+      headers: { Origin: ORIGIN },
+      data: { username: USER, password },
+    });
+    if (res.status() === 200) return;
+  }
+  throw new Error('Could not sign in E2E user');
+}
+
+/** Signs in (AUTH_REQUIRED=true), opens the app and waits until logging is ready. */
 async function openApp(page: Page) {
+  await ensureSignedIn(page);
   await page.goto('/');
   await expect(page.getByRole('button', { name: /^Training [A-Z] (starten|fortsetzen)$/ })).toBeVisible();
 }

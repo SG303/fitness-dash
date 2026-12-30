@@ -30,6 +30,7 @@ export default defineConfig({
     env: {
       ...process.env,
       E2E_TEMP_DIR,
+      AUTH_REQUIRED: 'true',
     },
   },
 });
