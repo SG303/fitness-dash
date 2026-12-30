@@ -229,3 +229,52 @@ test('warns before logout when unsent records or draft exist and clears local ca
   });
   expect(cleared).toEqual({ lsWeight: null, lsData: null, draft: null, outboxLen: 0 });
 });
+
+test('creates a read-only API key in settings, queries /api/v1/, shows last used, and revokes immediately', async ({ page }) => {
+  await signInViaMore(page);
+  await expect(page.getByRole('heading', { name: 'API-Schlüssel' })).toBeVisible();
+
+  await page.getByLabel('Name für neuen Schlüssel').fill('hermes-fitness');
+  await page.getByRole('button', { name: 'Schlüssel erstellen' }).click();
+
+  // Key is shown once with fdash_ prefix and survives DE -> EN -> DE language toggle.
+  const tokenEl = page.locator('code.key-token');
+  await expect(tokenEl).toBeVisible();
+  const token = (await tokenEl.textContent())?.trim() ?? '';
+  expect(token.startsWith('fdash_')).toBe(true);
+
+  await page.getByRole('button', { name: 'English' }).click();
+  await expect(page.getByRole('heading', { name: 'API keys' })).toBeVisible();
+  await expect(tokenEl).toHaveText(token);
+  await page.getByRole('button', { name: 'Deutsch' }).click();
+  await expect(tokenEl).toHaveText(token);
+
+  // Use the key against /api/v1/summary, /api/v1/training and verify write is forbidden (403).
+  const sumRes = await page.request.get('/api/v1/summary', { headers: { Authorization: `Bearer ${token}` } });
+  expect(sumRes.status()).toBe(200);
+  const summary = await sumRes.json();
+  expect(typeof summary.weekStreak).toBe('number');
+
+  const trainRes = await page.request.get('/api/v1/training', { headers: { Authorization: `Bearer ${token}` } });
+  expect(trainRes.status()).toBe(200);
+  expect((await trainRes.json()).schema_version).toBe(1);
+
+  const writeRes = await page.request.post('/api/v1/records', {
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    data: { base_revision: 0, records: [] },
+  });
+  expect(writeRes.status()).toBe(403);
+
+  // Reload #mehr: one-time plaintext is gone, list shows "Zuletzt benutzt:".
+  await page.reload();
+  await expect(page.locator('code.key-token')).toBeHidden();
+  const row = page.locator('.key-row').filter({ hasText: 'hermes-fitness' });
+  await expect(row).toBeVisible();
+  await expect(row.getByText(/Zuletzt benutzt:/)).toBeVisible();
+
+  // Revoke -> disappears from list and immediately returns 401.
+  await row.getByRole('button', { name: 'Widerrufen' }).click();
+  await expect(row).toBeHidden();
+  const afterRevoke = await page.request.get('/api/v1/summary', { headers: { Authorization: `Bearer ${token}` } });
+  expect(afterRevoke.status()).toBe(401);
+});

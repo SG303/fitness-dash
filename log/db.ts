@@ -33,6 +33,22 @@ export interface SessionRow {
   expires_at: string;
 }
 
+export interface ApiKeyRow {
+  id: number;
+  name: string;
+  user_id: number;
+  username: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export interface ApiKeySummary {
+  id: number;
+  name: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
 export interface BackupStatus {
   lastBackupAt: string | null;
   ok: boolean;
@@ -307,6 +323,56 @@ export class AuthDb {
 
   deleteExpiredSessions(nowIso: string): number {
     const res = this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowIso);
+    return Number(res.changes);
+  }
+
+  listApiKeys(userId: number): ApiKeySummary[] {
+    return this.db
+      .prepare('SELECT id, name, created_at, last_used_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC, id DESC')
+      .all(userId) as unknown as ApiKeySummary[];
+  }
+
+  /**
+   * Creates an API key if the user has fewer than maxKeys keys.
+   * Returns null when the per-user key limit has been reached.
+   */
+  createApiKey(params: {
+    userId: number;
+    name: string;
+    keyHash: string;
+    createdAt: string;
+    maxKeys: number;
+  }): { id: number } | null {
+    return this.runImmediate(() => {
+      const row = this.db
+        .prepare('SELECT COUNT(*) AS count FROM api_keys WHERE user_id = ?')
+        .get(params.userId) as { count?: number } | undefined;
+      if (Number(row?.count ?? 0) >= params.maxKeys) return null;
+      const inserted = this.db
+        .prepare('INSERT INTO api_keys (name, key_hash, user_id, created_at) VALUES (?, ?, ?, ?)')
+        .run(params.name, params.keyHash, params.userId, params.createdAt);
+      return { id: Number(inserted.lastInsertRowid) };
+    });
+  }
+
+  findApiKeyByHash(keyHash: string): ApiKeyRow | null {
+    const row = this.db
+      .prepare(
+        `SELECT k.id, k.name, k.user_id, u.username, k.created_at, k.last_used_at
+         FROM api_keys k
+         JOIN users u ON u.id = k.user_id
+         WHERE k.key_hash = ?`,
+      )
+      .get(keyHash) as ApiKeyRow | undefined;
+    return row ?? null;
+  }
+
+  touchApiKey(id: number, lastUsedIso: string): void {
+    this.db.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?').run(lastUsedIso, id);
+  }
+
+  deleteApiKey(id: number, userId: number): number {
+    const res = this.db.prepare('DELETE FROM api_keys WHERE id = ? AND user_id = ?').run(id, userId);
     return Number(res.changes);
   }
 }

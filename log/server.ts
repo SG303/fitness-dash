@@ -1,8 +1,11 @@
 /**
  * Log service: the only writer of trainingsdaten.json, owner of auth.db
- * (accounts & sessions), and daily backup runner. Caddy forwards /api/* and
- * /data/* here and calls /api/internal/auth-check via forward_auth for /withings/*.
+ * (accounts, sessions & read-only API keys), OpenAPI 3.1.0 server, and daily
+ * backup runner. Caddy forwards /api/* and /data/* here and calls
+ * /api/internal/auth-check via forward_auth for /withings/*.
  *
+ * Every public route is declared in log/openapi.ts with an explicit access
+ * level (`open`, `read`, `session`) enforced by the central dispatcher here.
  * Training writes keep no state in memory: every batch reads trainingsdaten.json
  * inside the write lock and writes atomically before answering.
  */
@@ -10,8 +13,11 @@ import { randomBytes } from 'node:crypto';
 import { open, readFile, rename, unlink } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename, dirname, join } from 'node:path';
+import { todayIn } from '../src/lib/dates.ts';
+import { WEIGHT_TEASER_WEEKS, buildModel, buildWeight, parseData, parseWeightData, weightPeriod } from '../src/lib/model.ts';
 import { MAX_BATCH_BYTES, applyRecords, checkBatch, checkFile, revisionOf } from '../src/lib/records.ts';
 import {
+  API_KEY_MAX_COUNT,
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
   RateLimiter,
@@ -26,13 +32,17 @@ import {
   hashToken,
   isHttpsRequest,
   isOriginAllowed,
+  newBearerToken,
   newSessionToken,
-  resolveSession,
+  normalizeApiKeyName,
+  resolvePrincipal,
   verifyDummyPassword,
   verifyPassword,
   verifySetupCode,
+  type Principal,
 } from './auth.ts';
-import { AuthDb, BackupManager, openAuthDb } from './db.ts';
+import { AuthDb, BackupManager, openAuthDb, type SessionRow } from './db.ts';
+import { buildOpenApiDocument, matchPublicRoute, type RouteDef } from './openapi.ts';
 
 export interface Options {
   /** Path of trainingsdaten.json. */
@@ -41,11 +51,11 @@ export interface Options {
   dataDir?: string;
   /** Optional path of gewichtsdaten.json; null when Withings is not set up. */
   weightFile?: string | null;
-  /** App version reported by GET /api/health. */
+  /** App version reported by GET /api/health and OpenAPI info.version. */
   version?: string;
   /** The app's configured origin (APP_URL / APP_ORIGIN). Null only for dev/test without fixed origin. */
   origin: string | null;
-  /** Require a valid session for data, write, backup and Withings routes. Default false in 1.4.0. */
+  /** Require a valid session or API key for protected routes. Default false in 1.5.0. */
   authRequired?: boolean;
   /** Existing AuthDb instance; when omitted, opens $dataDir/auth.db automatically. */
   authDb?: AuthDb;
@@ -57,7 +67,7 @@ export interface Options {
   timeZone?: string;
   /** Existing BackupManager; when omitted, a new one is created (not scheduled unless started). */
   backupManager?: BackupManager;
-  /** Create $dataDir/setup-code immediately on handler creation when no user exists (default false; main.ts/vite call ensureSetupCode). */
+  /** Create $dataDir/setup-code immediately on handler creation when no user exists. */
   initSetupCode?: boolean;
   /** Writes the new content; replaceable in tests to simulate a failing disk. */
   write?: (path: string, content: string) => Promise<void>;
@@ -215,6 +225,8 @@ async function parseJsonBody(req: IncomingMessage, maxBytes = MAX_BATCH_BYTES): 
   return json as Record<string, unknown>;
 }
 
+const round1 = (value: number) => Math.round(value * 10) / 10;
+
 export function createHandler(options: Options) {
   const write = options.write ?? writeAtomic;
   const flush = options.flush ?? flushFile;
@@ -241,6 +253,7 @@ export function createHandler(options: Options) {
       now,
     });
   const rateLimiter = new RateLimiter(() => now().getTime());
+  const openApiDoc = buildOpenApiDocument(version);
 
   if (options.initSetupCode) {
     void ensureSetupCode(dataDir, authDb, () => {}).catch((e) => {
@@ -264,25 +277,62 @@ export function createHandler(options: Options) {
     if (!isOriginAllowed(req, options.origin)) throw new HttpError(403, 'origin not allowed', 'origin_not_allowed');
   }
 
-  function currentSession(req: IncomingMessage) {
-    return resolveSession(req, authDb, now());
+  /**
+   * Central access-level guard driven directly by the route's declaration in
+   * log/openapi.ts. Enforces:
+   * - Invalid/empty/revoked Bearer -> 401 (even when AUTH_REQUIRED=false)
+   * - Valid read-only API key on `session` routes -> 403
+   * - Origin checks on all mutating routes (and bad Origin always -> 403)
+   */
+  function enforceAccess(req: IncomingMessage, route: RouteDef): Principal {
+    const isMutating = route.method === 'POST' || route.method === 'DELETE';
+
+    // Always refuse an explicit cross-site or mismatched Origin header.
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      throw new HttpError(403, 'origin not allowed', 'origin_not_allowed');
+    }
+    if (req.headers.origin !== undefined && !isOriginAllowed(req, options.origin)) {
+      throw new HttpError(403, 'origin not allowed', 'origin_not_allowed');
+    }
+
+    const principal = resolvePrincipal(req, authDb, now());
+
+    if (route.access === 'open') {
+      if (isMutating) requireOrigin(req);
+      return principal;
+    }
+
+    // Any invalid/malformed/revoked Bearer header always yields 401, even when AUTH_REQUIRED=false.
+    if (principal.kind === 'invalid_bearer') {
+      throw new HttpError(401, 'unauthorized', 'unauthorized');
+    }
+
+    if (route.access === 'read') {
+      if (principal.kind === 'api_key' || principal.kind === 'session') return principal;
+      if (authRequired || !route.optionalWhenAuthDisabled) {
+        throw new HttpError(401, 'unauthorized', 'unauthorized');
+      }
+      return principal;
+    }
+
+    // route.access === 'session'
+    if (principal.kind === 'api_key') {
+      throw new HttpError(403, 'insufficient permissions', 'insufficient_scope');
+    }
+    if (isMutating) requireOrigin(req);
+    if (principal.kind === 'session') return principal;
+    if (authRequired || !route.optionalWhenAuthDisabled) {
+      throw new HttpError(401, 'unauthorized', 'unauthorized');
+    }
+    return principal;
   }
 
-  function requireSession(req: IncomingMessage) {
-    const session = currentSession(req);
-    if (!session) throw new HttpError(401, 'unauthorized', 'unauthorized');
-    return session;
-  }
-
-  function requireAccessIfEnabled(req: IncomingMessage) {
-    const session = currentSession(req);
-    if (authRequired && !session) throw new HttpError(401, 'unauthorized', 'unauthorized');
-    return session;
+  function requireSessionFrom(principal: Principal): SessionRow {
+    if (principal.kind !== 'session') throw new HttpError(401, 'unauthorized', 'unauthorized');
+    return principal.session;
   }
 
   async function postRecords(req: IncomingMessage) {
-    requireOrigin(req);
-    requireAccessIfEnabled(req);
     if (!isJsonContentType(req)) throw new HttpError(415, 'content type must be application/json');
     const text = await readBody(req, MAX_BATCH_BYTES);
     let json: unknown;
@@ -313,8 +363,8 @@ export function createHandler(options: Options) {
     });
   }
 
-  function getAuthSession(req: IncomingMessage) {
-    const session = currentSession(req);
+  function getAuthSession(principal: Principal) {
+    const session = principal.kind === 'session' ? principal.session : null;
     const setupRequired = authDb.countUsers() === 0;
     return {
       status: 200,
@@ -328,7 +378,6 @@ export function createHandler(options: Options) {
   }
 
   async function postAuthSetup(req: IncomingMessage) {
-    requireOrigin(req);
     const body = await parseJsonBody(req, 8 * 1024);
     const ip = clientIp(req);
     const limit = rateLimiter.consume(ip);
@@ -381,7 +430,6 @@ export function createHandler(options: Options) {
   }
 
   async function postAuthLogin(req: IncomingMessage) {
-    requireOrigin(req);
     const body = await parseJsonBody(req, 8 * 1024);
     const username = typeof body.username === 'string' ? body.username.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
@@ -434,9 +482,8 @@ export function createHandler(options: Options) {
     };
   }
 
-  function postAuthLogout(req: IncomingMessage) {
-    requireOrigin(req);
-    const session = requireSession(req);
+  function postAuthLogout(req: IncomingMessage, principal: Principal) {
+    const session = requireSessionFrom(principal);
     authDb.deleteSession(session.id);
     return {
       status: 200,
@@ -448,9 +495,8 @@ export function createHandler(options: Options) {
     };
   }
 
-  async function postAuthPassword(req: IncomingMessage) {
-    requireOrigin(req);
-    const session = requireSession(req);
+  async function postAuthPassword(req: IncomingMessage, principal: Principal) {
+    const session = requireSessionFrom(principal);
     const body = await parseJsonBody(req, 8 * 1024);
     const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
     const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
@@ -479,26 +525,157 @@ export function createHandler(options: Options) {
     return { status: 200, body: { ok: true } };
   }
 
-  function deleteOtherSessions(req: IncomingMessage) {
-    requireOrigin(req);
-    const session = requireSession(req);
+  function deleteOtherSessions(principal: Principal) {
+    const session = requireSessionFrom(principal);
     const revoked = authDb.deleteOtherSessions(session.user_id, session.id);
     return { status: 200, body: { ok: true, revoked } };
   }
 
-  function internalAuthCheck(req: IncomingMessage) {
-    // Only browser sessions are accepted here (never Authorization: Bearer API keys).
-    if (req.headers.authorization) {
-      return { status: 401, body: { error: 'session_required' } };
-    }
-    if (!authRequired) return { status: 200, body: { ok: true } };
-    const session = currentSession(req);
-    if (!session) return { status: 401, body: { error: 'unauthorized' } };
-    return { status: 200, body: { ok: true, username: session.username } };
+  function getApiKeys(principal: Principal) {
+    const session = requireSessionFrom(principal);
+    const rows = authDb.listApiKeys(session.user_id);
+    return {
+      status: 200,
+      body: {
+        keys: rows.map((k) => ({
+          id: k.id,
+          name: k.name,
+          createdAt: k.created_at,
+          lastUsedAt: k.last_used_at,
+        })),
+      },
+    };
   }
 
-  function getBackupStatus(req: IncomingMessage) {
-    requireAccessIfEnabled(req);
+  async function postApiKey(req: IncomingMessage, principal: Principal) {
+    const session = requireSessionFrom(principal);
+    const body = await parseJsonBody(req, 4 * 1024);
+    const name = normalizeApiKeyName(body.name);
+    if (!name) {
+      throw new HttpError(400, 'invalid key name', 'invalid_key_name');
+    }
+    // High-entropy 256-bit random bearer token; hashed with SHA-256 like session tokens.
+    const token = newBearerToken();
+    const createdAt = now().toISOString();
+    const created = authDb.createApiKey({
+      userId: session.user_id,
+      name,
+      keyHash: hashToken(token),
+      createdAt,
+      maxKeys: API_KEY_MAX_COUNT,
+    });
+    if (!created) {
+      throw new HttpError(409, 'api key limit reached', 'key_limit_reached');
+    }
+    return {
+      status: 201,
+      body: {
+        id: created.id,
+        name,
+        key: token,
+        createdAt,
+      },
+    };
+  }
+
+  function deleteApiKey(principal: Principal, rawId: string) {
+    const session = requireSessionFrom(principal);
+    if (!/^\d+$/.test(rawId)) throw new HttpError(404, 'not found');
+    const id = Number(rawId);
+    if (!Number.isSafeInteger(id) || id < 1) throw new HttpError(404, 'not found');
+    const deleted = authDb.deleteApiKey(id, session.user_id);
+    if (deleted === 0) throw new HttpError(404, 'not found');
+    return { status: 200, body: { ok: true } };
+  }
+
+  async function getSummary() {
+    const raw = await readData(options.file);
+    const parsed = parseData(raw);
+    const current = now();
+    const today = todayIn(parsed.timezone, current);
+    const model = buildModel(parsed, today);
+
+    let weightSummary: {
+      updatedAt: string;
+      latestDate: string;
+      latestKg: number;
+      trendKg: number;
+      change4wKg: number | null;
+    } | null = null;
+
+    if (options.weightFile) {
+      try {
+        const wRaw = JSON.parse(await readFile(options.weightFile, 'utf8'));
+        const wParsed = parseWeightData(wRaw);
+        const wModel = buildWeight(wParsed, todayIn(wParsed.timezone, current));
+        if (wModel.days.length > 0) {
+          const latest = wModel.days[wModel.days.length - 1];
+          const period = weightPeriod(wModel, WEIGHT_TEASER_WEEKS, null);
+          weightSummary = {
+            updatedAt: wModel.updatedAt,
+            latestDate: latest.date,
+            latestKg: round1(latest.weight),
+            trendKg: round1(latest.trend),
+            change4wKg: period.change !== null ? round1(period.change) : null,
+          };
+        }
+      } catch {
+        // Weight is optional; a missing or unreadable weight file never breaks training summary.
+      }
+    }
+
+    const last = model.lastWorkout;
+    return {
+      status: 200,
+      headers: { 'Cache-Control': 'private, no-store' },
+      body: {
+        today: model.today,
+        timezone: model.timeZone,
+        updatedAt: model.updatedAt,
+        weekStreak: model.weekStreak,
+        monthWorkouts: model.monthWorkouts,
+        weekVolumeKg: Math.round(model.weekVolume),
+        averageDurationMin: model.averageDuration !== null ? Math.round(model.averageDuration / 60) : null,
+        lastWorkout: last
+          ? {
+              id: last.id,
+              date: last.date,
+              plan: last.plan,
+              daysAgo: model.daysSinceLast ?? 0,
+              volumeKg: Math.round(last.volume),
+              durationMin: last.duration !== null ? Math.round(last.duration / 60) : null,
+              exerciseCount: last.entries.length,
+            }
+          : null,
+        nextPlan: model.next
+          ? {
+              plan: model.next.plan,
+              exerciseCount: model.next.items.length,
+              notesCount: model.next.items.filter((i) => i.comment).length,
+            }
+          : null,
+        weight: weightSummary,
+      },
+    };
+  }
+
+  function internalAuthCheck(req: IncomingMessage) {
+    // Only browser sessions are accepted here (never API keys).
+    const principal = resolvePrincipal(req, authDb, now());
+    if (principal.kind === 'invalid_bearer') {
+      return { status: 401, body: { error: 'unauthorized' } };
+    }
+    if (principal.kind === 'api_key') {
+      return { status: 403, body: { error: 'insufficient permissions', code: 'insufficient_scope' } };
+    }
+    if (principal.kind === 'session') {
+      return { status: 200, body: { ok: true, username: principal.session.username } };
+    }
+    if (!authRequired) return { status: 200, body: { ok: true } };
+    return { status: 401, body: { error: 'unauthorized' } };
+  }
+
+  function getBackupStatus() {
     return { status: 200, body: backupManager.getStatus() };
   }
 
@@ -553,47 +730,76 @@ export function createHandler(options: Options) {
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = new URL(req.url ?? '/', 'http://localhost').pathname;
     try {
-      if (path === '/data/trainingsdaten.json' || path === '/data/gewichtsdaten.json') {
+      // Internal-only endpoint for Caddy forward_auth (blocked externally with 404).
+      if (path === '/api/internal/auth-check') {
         if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
-        requireAccessIfEnabled(req);
-        const target = path === '/data/trainingsdaten.json' ? options.file : options.weightFile;
-        sendFileJson(res, await readRawFile(target));
+        const check = internalAuthCheck(req);
+        sendJson(res, check.status, check.body);
+        return;
+      }
+
+      const match = matchPublicRoute(req.method, path);
+      if (match.status === 'method_not_allowed') throw new HttpError(405, 'method not allowed');
+      if (match.status === 'not_found') throw new HttpError(404, 'not found');
+
+      const principal = enforceAccess(req, match.route);
+
+      if (match.route.id === 'trainingV1' || match.route.id === 'trainingLegacy') {
+        sendFileJson(res, await readRawFile(options.file));
+        return;
+      }
+      if (match.route.id === 'weightV1' || match.route.id === 'weightLegacy') {
+        sendFileJson(res, await readRawFile(options.weightFile));
         return;
       }
 
       let result: { status: number; body: unknown; headers?: Record<string, string | string[]> };
-      if (path === '/api/health') {
-        if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
-        result = await health();
-      } else if (path === '/api/records' || path === '/api/v1/records') {
-        if (req.method !== 'POST') throw new HttpError(405, 'method not allowed');
-        result = await postRecords(req);
-      } else if (path === '/api/v1/auth/session') {
-        if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
-        result = getAuthSession(req);
-      } else if (path === '/api/v1/auth/setup') {
-        if (req.method !== 'POST') throw new HttpError(405, 'method not allowed');
-        result = await postAuthSetup(req);
-      } else if (path === '/api/v1/auth/login') {
-        if (req.method !== 'POST') throw new HttpError(405, 'method not allowed');
-        result = await postAuthLogin(req);
-      } else if (path === '/api/v1/auth/logout') {
-        if (req.method !== 'POST') throw new HttpError(405, 'method not allowed');
-        result = postAuthLogout(req);
-      } else if (path === '/api/v1/auth/password') {
-        if (req.method !== 'POST') throw new HttpError(405, 'method not allowed');
-        result = await postAuthPassword(req);
-      } else if (path === '/api/v1/auth/sessions/others') {
-        if (req.method !== 'DELETE') throw new HttpError(405, 'method not allowed');
-        result = deleteOtherSessions(req);
-      } else if (path === '/api/v1/backup/status') {
-        if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
-        result = getBackupStatus(req);
-      } else if (path === '/api/internal/auth-check') {
-        if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
-        result = internalAuthCheck(req);
-      } else {
-        throw new HttpError(404, 'not found');
+      switch (match.route.id) {
+        case 'health':
+          result = await health();
+          break;
+        case 'authSession':
+          result = getAuthSession(principal);
+          break;
+        case 'authSetup':
+          result = await postAuthSetup(req);
+          break;
+        case 'authLogin':
+          result = await postAuthLogin(req);
+          break;
+        case 'authLogout':
+          result = postAuthLogout(req, principal);
+          break;
+        case 'authPassword':
+          result = await postAuthPassword(req, principal);
+          break;
+        case 'authRevokeOthers':
+          result = deleteOtherSessions(principal);
+          break;
+        case 'authKeysList':
+          result = getApiKeys(principal);
+          break;
+        case 'authKeysCreate':
+          result = await postApiKey(req, principal);
+          break;
+        case 'authKeysDelete':
+          result = deleteApiKey(principal, match.params.id);
+          break;
+        case 'backupStatus':
+          result = getBackupStatus();
+          break;
+        case 'summaryV1':
+          result = await getSummary();
+          break;
+        case 'openapiV1':
+          result = { status: 200, headers: { 'Cache-Control': 'private, no-store' }, body: openApiDoc };
+          break;
+        case 'recordsV1':
+        case 'recordsLegacy':
+          result = await postRecords(req);
+          break;
+        default:
+          throw new HttpError(404, 'not found');
       }
 
       if (result.status === 503) console.error(`Unhealthy: ${(result.body as { error: string }).error}`);
@@ -602,7 +808,6 @@ export function createHandler(options: Options) {
       const status = e instanceof HttpError ? e.status : 500;
       if (status >= 500) console.error(e);
       const headers = e instanceof HttpError && e.headers ? e.headers : {};
-      // Nothing was written, so nothing is acknowledged: the client sends the batch again.
       const payload =
         e instanceof HttpError
           ? { error: e.message, ...(e.code !== e.message && { code: e.code }) }
