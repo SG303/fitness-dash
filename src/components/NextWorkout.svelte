@@ -76,11 +76,11 @@
     min-height: 3.25rem;
     margin-top: 1rem;
     border: 0;
-    border-radius: 999px;
-    background: var(--green);
-    color: var(--raised);
-    font-size: var(--step-0);
-    font-weight: 700;
+    border-radius: var(--radius-m);
+    background: var(--fill);
+    color: var(--fill-on);
+    font-size: var(--text-m);
+    font-weight: 600;
     cursor: pointer;
   }
 

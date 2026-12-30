@@ -120,10 +120,27 @@ test('adds an extra exercise without changing the plan', async ({ page }) => {
 
 test('exports a valid file with a device backup', async ({ page }) => {
   await openApp(page);
+  await page.getByRole('navigation', { name: 'Navigation' }).getByRole('link', { name: 'Mehr' }).click();
+  await expect(page).toHaveURL(/#mehr$/);
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Exportieren' }).click();
   const file = JSON.parse(await (await (await download).createReadStream()).toArray().then((c) => Buffer.concat(c).toString('utf8')));
   expect(file.schema_version).toBe(1);
   expect(Array.isArray(file.performance_entries)).toBe(true);
   expect(file.device_backup).toMatchObject({ rejected: [], draft: null });
+});
+
+test('navigates via the tab bar and hides it during an active workout', async ({ page }) => {
+  await openApp(page);
+  const nav = page.getByRole('navigation', { name: 'Navigation' });
+  await expect(nav).toBeVisible();
+  await nav.getByRole('link', { name: 'Muskeln' }).click();
+  await expect(page).toHaveURL(/#muskelkarte$/);
+  await nav.getByRole('link', { name: 'Gewicht' }).click();
+  await expect(page).toHaveURL(/#gewicht$/);
+  await nav.getByRole('link', { name: 'Pläne' }).click();
+  await expect(page).toHaveURL(/#plaene$/);
+  await nav.getByRole('link', { name: 'Start' }).click();
+  await start(page);
+  await expect(nav).toBeHidden();
 });

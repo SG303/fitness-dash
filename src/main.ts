@@ -1,4 +1,5 @@
-import '@fontsource-variable/archivo/wdth.css';
+import '@fontsource-variable/jetbrains-mono';
+import './styles/tokens.css';
 import './app.css';
 import { mount } from 'svelte';
 import App from './App.svelte';

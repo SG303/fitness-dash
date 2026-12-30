@@ -1,22 +1,19 @@
 :root {
-  color-scheme: light dark;
-  --bg: light-dark(#f3f4f5, #121416);
-  --raised: light-dark(#ffffff, #1b1e21);
-  --ink: light-dark(#17191c, #e9ebed);
-  --ink-2: light-dark(#4c5259, #a9afb6);
-  --ink-3: light-dark(#5f666e, #8a9098);
-  --rule: light-dark(#dcdfe3, #2b2f34);
-  --dot: light-dark(#e0e3e6, #262a2e);
-  --bar: light-dark(#7d848c, #6b727a);
-  --green: light-dark(#1c7f45, #45ba76);
-  --warn: light-dark(#875800, #e0a845);
+  /* Compatibility aliases mapping existing component tokens to SG303 design tokens. */
+  --raised: var(--surface);
+  --ink-2: var(--soft);
+  --ink-3: var(--soft);
+  --rule: var(--line);
+  --dot: var(--surface-2);
+  --bar: var(--line-strong);
+  --green: var(--accent);
 
-  /* Muscle map: neutral body, and one green ramp from few to many sets per week.
+  /* Muscle map: warm graphite body harmonised with --bg/--surface, and one green ramp from few to many sets per week.
      Neighbouring steps and step 1 against the body differ by at least 10 ΔE (OKLab) in both themes. */
-  --fig-body: light-dark(#e7eaec, #232528);
-  --fig-line: light-dark(#b9bec4, #484d52);
-  --fig-inert: light-dark(#d7d9dc, #323437);
-  --fig-hair: light-dark(#bcbec0, #414447);
+  --fig-body: light-dark(#e4e4df, #272926);
+  --fig-line: light-dark(#a7a9a1, #52554e);
+  --fig-inert: light-dark(#d5d6d0, #353733);
+  --fig-hair: light-dark(#b4b6ae, #454842);
   --load-1: light-dark(#98daa9, #295c3a);
   --load-2: light-dark(#5fbd7d, #2d804b);
   --load-3: light-dark(#2a9e59, #39a461);
@@ -25,50 +22,15 @@
   /* Ground of the hatching for "not trained"; the stripes use --warn. */
   --none-fill: light-dark(#f5e9d3, #382d1a);
 
-  --font: 'Archivo Variable', system-ui, sans-serif;
-  /* Type scale (ratio ~1.25 from 16px). */
-  --step--1: 0.8125rem;
-  --step-0: 1rem;
-  --step-1: 1.25rem;
-  --step-2: 1.5625rem;
-  --step-3: 2rem;
-  --gutter: clamp(1rem, 5vw, 2rem);
-  --measure: 42rem;
+  /* Type scale aliases */
+  --step--1: var(--text-s);
+  --step-0: var(--text-m);
+  --step-1: var(--text-l);
+  --step-2: var(--text-h2);
+  --step-3: 1.75rem;
+  --page-measure: 46rem;
 }
 
-:root[data-theme='light'] {
-  color-scheme: light;
-}
-
-:root[data-theme='dark'] {
-  color-scheme: dark;
-}
-
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
-
-html {
-  -webkit-text-size-adjust: 100%;
-  text-size-adjust: 100%;
-}
-
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--ink);
-  font-family: var(--font);
-  font-size: var(--step-0);
-  line-height: 1.5;
-  font-stretch: 100%;
-  -webkit-font-smoothing: antialiased;
-}
-
-h1,
-h2,
-h3,
 p,
 ol,
 ul,
@@ -84,15 +46,8 @@ ul {
   list-style: none;
 }
 
-button {
-  font: inherit;
+a {
   color: inherit;
-}
-
-:focus-visible {
-  outline: 2px solid var(--green);
-  outline-offset: 2px;
-  border-radius: 4px;
 }
 
 .visually-hidden {
@@ -104,45 +59,49 @@ button {
   white-space: nowrap;
 }
 
-/* Condensed numbers, stamped like the figures on a weight plate. */
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -5rem;
+  z-index: 60;
+  padding: 0.5rem 1rem;
+  border-radius: var(--radius-s);
+  background: var(--fill);
+  color: var(--fill-on);
+  font-size: var(--text-s);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip:focus {
+  top: 1rem;
+}
+
 .figure {
-  font-stretch: 75%;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  font-variant-numeric: proportional-nums;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
 }
 
 .section-title {
-  font-size: var(--step-1);
-  font-weight: 700;
-  font-stretch: 112%;
+  font-size: var(--text-h2);
+  font-weight: 600;
   line-height: 1.2;
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-heading);
 }
 
 .section-note {
   margin-top: 0.25rem;
-  color: var(--ink-2);
-  font-size: var(--step--1);
+  color: var(--soft);
+  font-size: var(--text-s);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
-
-/* Title, subline and period switch of a page of its own (muscle map, weight). */
+/* Title, subline and period switch of a page of its own (muscle map, weight, plans, more). */
 .headline {
-  font-size: clamp(2.25rem, 10vw, 3.75rem);
-  font-stretch: 125%;
-  font-weight: 820;
-  line-height: 0.98;
-  letter-spacing: -0.035em;
+  font-size: clamp(1.75rem, 6vw, 2.3125rem);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: var(--tracking-heading);
 }
 
 .headline:focus {
@@ -150,29 +109,28 @@ button {
 }
 
 .subline {
-  margin-top: 0.75rem;
-  color: var(--ink-2);
+  margin-top: 0.5rem;
+  color: var(--soft);
+  font-size: var(--text-s);
 }
 
+/* Standard SG303 segmented period switch: 3px accent underline on active tab. */
 .period {
   display: flex;
-  width: max-content;
-  max-width: 100%;
-  margin-top: 1.5rem;
-  padding: 2px;
-  border: 1px solid var(--rule);
-  border-radius: 999px;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  margin-top: 1.25rem;
+  border-bottom: 1px solid var(--line);
 }
 
 .period button {
-  min-height: 2.5rem;
-  padding: 0 1rem;
+  min-height: var(--control);
+  padding: 0;
   border: 0;
-  border-radius: 999px;
   background: transparent;
-  color: var(--ink-2);
-  font-size: var(--step--1);
-  font-weight: 600;
+  color: var(--soft);
+  font-size: var(--text-s);
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -181,8 +139,9 @@ button {
 }
 
 .period button[aria-pressed='true'] {
-  background: var(--ink);
-  color: var(--bg);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: inset 0 -3px 0 var(--accent);
 }
 
 /* Chart tooltip: the value leads, the label follows. */
@@ -192,10 +151,10 @@ button {
   z-index: 2;
   min-width: 7.5rem;
   padding: 0.45rem 0.65rem;
-  border-radius: 8px;
-  background: var(--ink);
-  color: var(--bg);
-  font-size: var(--step--1);
+  border-radius: var(--radius-s);
+  background: var(--fill);
+  color: var(--fill-on);
+  font-size: var(--text-s);
   line-height: 1.35;
   pointer-events: none;
   white-space: nowrap;
@@ -203,24 +162,23 @@ button {
 
 .tip strong {
   display: block;
-  font-size: var(--step-0);
-  font-stretch: 85%;
-  font-weight: 700;
+  font-size: var(--text-m);
+  font-weight: 600;
 }
 
 .tip span {
   display: block;
-  opacity: 0.8;
+  opacity: 0.85;
 }
 
 .axis-label {
-  fill: var(--ink-3);
+  fill: var(--soft);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
 .gridline {
-  stroke: var(--rule);
+  stroke: var(--line);
   stroke-width: 1;
   shape-rendering: crispEdges;
 }
@@ -237,36 +195,37 @@ button {
 
 .table-toggle {
   margin-top: 0.75rem;
-  font-size: var(--step--1);
+  font-size: var(--text-s);
 }
 
 .table-toggle summary {
   display: inline-block;
   padding: 0.35rem 0;
-  color: var(--ink-2);
+  color: var(--soft);
   cursor: pointer;
   text-decoration: underline;
-  text-decoration-color: var(--rule);
-  text-underline-offset: 3px;
+  text-decoration-color: var(--soft);
+  text-underline-offset: 4px;
 }
 
 .data-table {
   width: 100%;
   margin-top: 0.5rem;
   border-collapse: collapse;
+  font-size: var(--text-s);
   font-variant-numeric: tabular-nums;
 }
 
 .data-table th,
 .data-table td {
-  padding: 0.35rem 0.5rem 0.35rem 0;
-  border-bottom: 1px solid var(--rule);
+  padding: 0.45rem 0.5rem 0.45rem 0;
+  border-bottom: 1px solid var(--line);
   text-align: left;
 }
 
 .data-table th {
-  color: var(--ink-2);
-  font-weight: 600;
+  color: var(--soft);
+  font-weight: 500;
 }
 
 .data-table .num {

@@ -190,7 +190,7 @@ address; on a deployment without it, the app only reads.
   number of sets, and adds or removes plans. A new exercise is measured in
   reps and weight, reps only or time; this cannot change later. Until it is
   added to `EXERCISE_MUSCLES`, the muscle map lists it as not assigned.
-- "Exportieren" at the bottom of the start page saves a valid
+- "Exportieren" under "Mehr" (`#mehr`, "Einstellungen" on PC) saves a valid
   `trainingsdaten.json` with everything the phone knows; records the server
   refused and an open workout go into a `device_backup` section, which
   "Importieren" restores on a phone. The export is an archive and a way back

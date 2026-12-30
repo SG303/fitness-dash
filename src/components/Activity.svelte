@@ -11,7 +11,19 @@
   const LABEL_WIDTH = 28;
   const WEEKDAYS = ['Mo', '', 'Mi', '', 'Fr', '', ''];
 
-  let { model, data, canEdit = false, children }: { model: Model; data: RawData; canEdit?: boolean; children?: Snippet } = $props();
+  let {
+    model,
+    data,
+    canEdit = false,
+    oneditChange,
+    children,
+  }: {
+    model: Model;
+    data: RawData;
+    canEdit?: boolean;
+    oneditChange?: (editing: boolean) => void;
+    children?: Snippet;
+  } = $props();
 
   let picked = $state<string | null>(null);
   const selected = $derived(picked && model.workoutsByDate.has(picked) ? picked : (model.lastWorkout?.date ?? null));
@@ -110,17 +122,16 @@
   {@render children?.()}
 
   {#if selected}
-    <DayDetail {model} {data} {canEdit} date={selected} onpick={(date: string) => (picked = date)} />
+    <DayDetail {model} {data} {canEdit} date={selected} onpick={(date: string) => (picked = date)} {oneditChange} />
   {/if}
 </section>
 
 <style>
   .headline {
-    font-size: clamp(2.25rem, 10vw, 3.75rem);
-    font-stretch: 125%;
-    font-weight: 820;
-    line-height: 0.98;
-    letter-spacing: -0.035em;
+    font-size: clamp(1.75rem, 6vw, 2.3125rem);
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: var(--tracking-heading);
     text-wrap: balance;
   }
 

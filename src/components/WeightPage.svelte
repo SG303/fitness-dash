@@ -119,7 +119,8 @@
     flex-direction: column-reverse;
     justify-content: flex-end;
     gap: 0.25rem;
-    padding: 0.875rem 0.75rem 1rem;
+    min-width: 0;
+    padding: 0.875rem 0.5rem 1rem;
   }
 
   .number:first-child {
@@ -137,7 +138,7 @@
   }
 
   dd .figure {
-    font-size: var(--step-3);
+    font-size: clamp(1.15rem, 5.5vw, var(--step-3));
     line-height: 1;
   }
 
@@ -186,5 +187,16 @@
     color: var(--ink-2);
     text-decoration-color: var(--rule);
     text-underline-offset: 3px;
+  }
+
+  @media (max-width: 24rem) {
+    .weeks :global(.data-table) {
+      font-size: var(--text-xs);
+    }
+
+    .weeks :global(.data-table th),
+    .weeks :global(.data-table td) {
+      padding-right: 0.3rem;
+    }
   }
 </style>

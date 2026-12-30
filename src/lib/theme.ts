@@ -2,7 +2,7 @@
 export type Theme = 'system' | 'light' | 'dark';
 
 const KEY = 'fitness-dash:theme';
-const THEME_COLOR = { light: '#f3f4f5', dark: '#121416' };
+const THEME_COLOR = { light: '#f0f0ed', dark: '#191a18' };
 const darkQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
 
 export function loadTheme(): Theme {
@@ -21,6 +21,13 @@ export function saveTheme(theme: Theme) {
   } catch {
     // Without storage the choice only lasts until the app is closed.
   }
+  window.dispatchEvent(new CustomEvent('fitness-dash:theme', { detail: theme }));
+}
+
+export function onThemeChange(callback: (theme: Theme) => void): () => void {
+  const listener = () => callback(loadTheme());
+  window.addEventListener('fitness-dash:theme', listener);
+  return () => window.removeEventListener('fitness-dash:theme', listener);
 }
 
 /** Sets data-theme on <html> (read by app.css) and the browser bar colour. */
