@@ -22,6 +22,10 @@ remove_containers() {
 }
 cleanup() {
 	remove_containers
+	# Clean container-owned (uid 1000) files in $DATA before host rm -rf (e.g. uid 1001 on CI runners).
+	if [[ -d "$DATA" ]] && docker image inspect "$LOG:test" >/dev/null 2>&1; then
+		docker run --rm -v "$DATA:/data" "$LOG:test" sh -c 'rm -rf /data/* /data/.[!.]* /data/..?*' >/dev/null 2>&1 || true
+	fi
 	rm -rf "$DATA" "$WEIGHT"
 }
 trap cleanup EXIT
@@ -127,17 +131,18 @@ expect "$WEB" 8080 /data/gewichtsdaten.json '"measurements"'
 expect_status "$WEB" 8080 /api/internal/auth-check 404
 expect "$WEB" 8080 /withings/ 'Nicht verbunden.'
 
-# Verify setup-code was created and never leaked into container logs.
-if [[ ! -f "$DATA/setup-code" ]]; then
-	echo "FAIL: setup-code not created in DATA_DIR" >&2
+# Verify setup-code was created (mode 0600) and never leaked into container logs.
+setup_mode="$(docker exec "$LOG" stat -c '%a' /data/setup-code 2>/dev/null || true)"
+if [[ "$setup_mode" != "600" ]]; then
+	echo "FAIL: /data/setup-code missing or wrong mode (got '$setup_mode', expected '600')" >&2
 	exit 1
 fi
-SETUP_CODE="$(tr -d '\r\n' <"$DATA/setup-code")"
+SETUP_CODE="$(docker exec "$LOG" sh -c "tr -d '\r\n' </data/setup-code")"
 if docker logs "$LOG" 2>&1 | grep -Fq "$SETUP_CODE"; then
 	echo "FAIL: setup-code leaked into log output!" >&2
 	exit 1
 fi
-echo "ok: setup-code created and never logged"
+echo "ok: setup-code created (mode 600) and never logged"
 
 # 2. Protected mode (AUTH_REQUIRED=true): data, backup and /withings/* via Caddy forward_auth return 401.
 start_log "true"
@@ -168,7 +173,7 @@ COOKIE="$(docker exec -e SETUP_CODE="$SETUP_CODE" "$LOG" node -e '
 ')"
 echo "ok: setup through Caddy issued session cookie"
 
-if [[ -f "$DATA/setup-code" ]]; then
+if docker exec "$LOG" test -e /data/setup-code; then
 	echo "FAIL: setup-code was not deleted after setup" >&2
 	exit 1
 fi
