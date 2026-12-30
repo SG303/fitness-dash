@@ -27,12 +27,12 @@ import {
   buildSessionCookie,
   deleteSetupCode,
   ensureSetupCode,
-  generateApiKey,
   getClientIp,
   hashPassword,
   hashToken,
   isHttpsRequest,
   isOriginAllowed,
+  newBearerToken,
   newSessionToken,
   normalizeApiKeyName,
   resolvePrincipal,
@@ -554,12 +554,13 @@ export function createHandler(options: Options) {
     if (!name) {
       throw new HttpError(400, 'invalid key name', 'invalid_key_name');
     }
-    const key = generateApiKey();
+    // High-entropy 256-bit random bearer token; hashed with SHA-256 like session tokens.
+    const token = newBearerToken();
     const createdAt = now().toISOString();
     const created = authDb.createApiKey({
       userId: session.user_id,
       name,
-      keyHash: hashToken(key),
+      keyHash: hashToken(token),
       createdAt,
       maxKeys: API_KEY_MAX_COUNT,
     });
@@ -571,7 +572,7 @@ export function createHandler(options: Options) {
       body: {
         id: created.id,
         name,
-        key,
+        key: token,
         createdAt,
       },
     };

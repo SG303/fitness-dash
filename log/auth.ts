@@ -20,7 +20,7 @@ export const COOKIE_MAX_AGE_SEC = 400 * 24 * 60 * 60; // 400 days (browser cap)
 export const MIN_PASSWORD_LENGTH = 10;
 export const MAX_PASSWORD_LENGTH = 1024;
 export const USERNAME_RE = /^[a-zA-Z0-9._@-]{1,64}$/;
-export const API_KEY_PREFIX = 'fdash_';
+export const BEARER_TOKEN_PREFIX = 'fdash_';
 export const API_KEY_MAX_COUNT = 30;
 export const API_KEY_NAME_MAX = 80;
 export const API_KEY_TOUCH_INTERVAL_MS = 60_000;
@@ -72,6 +72,10 @@ export async function verifyDummyPassword(password: string): Promise<void> {
   await verifyPassword(password, dummy);
 }
 
+/**
+ * Hashes a high-entropy 256-bit random token (session token or bearer token)
+ * with SHA-256 before database lookup/storage. User passwords always use scrypt.
+ */
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
@@ -80,8 +84,9 @@ export function newSessionToken(): string {
   return randomBytes(32).toString('base64url');
 }
 
-export function generateApiKey(): string {
-  return `${API_KEY_PREFIX}${randomBytes(32).toString('base64url')}`;
+/** Generates a 256-bit random read-only bearer token (hashed with SHA-256, like session tokens). */
+export function newBearerToken(): string {
+  return `${BEARER_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`;
 }
 
 /** Validates an API key name (trimmed 1..80 chars, no control characters). */
@@ -114,10 +119,10 @@ export function parseAuthorizationHeader(
   const scheme = header.slice(0, space);
   if (scheme.toLowerCase() !== 'bearer') return { present: true, token: null };
   const token = header.slice(space + 1).trim();
-  if (token.length < API_KEY_PREFIX.length + 16 || token.length > 200) {
+  if (token.length < BEARER_TOKEN_PREFIX.length + 16 || token.length > 200) {
     return { present: true, token: null };
   }
-  if (!token.startsWith(API_KEY_PREFIX)) return { present: true, token: null };
+  if (!token.startsWith(BEARER_TOKEN_PREFIX)) return { present: true, token: null };
   for (let i = 0; i < token.length; i += 1) {
     const c = token.charCodeAt(i);
     if (c <= 0x20 || c >= 0x7f) return { present: true, token: null };

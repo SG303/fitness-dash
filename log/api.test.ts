@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { API_KEY_MAX_COUNT, API_KEY_PREFIX, SESSION_COOKIE, ensureSetupCode, hashToken, parseAuthorizationHeader } from './auth.ts';
+import { API_KEY_MAX_COUNT, BEARER_TOKEN_PREFIX, SESSION_COOKIE, ensureSetupCode, hashToken, parseAuthorizationHeader } from './auth.ts';
 import { PUBLIC_ROUTES, SCHEMAS } from './openapi.ts';
 import { createHandler, type Options } from './server.ts';
 
@@ -156,13 +156,14 @@ describe('read-only API keys, Bearer precedence and access levels', () => {
 
     const { res, body } = await createKey(cookie, 'hermes-fitness');
     expect(res.status).toBe(201);
-    expect(body.key.startsWith(API_KEY_PREFIX)).toBe(true);
-    expect(body.key.length).toBeGreaterThanOrEqual(48);
+    const token = body.key as string;
+    expect(token.startsWith(BEARER_TOKEN_PREFIX)).toBe(true);
+    expect(token.length).toBeGreaterThanOrEqual(48);
     expect(body.name).toBe('hermes-fitness');
 
-    // Only SHA-256 hash is stored in auth.db, never the plaintext key.
-    expect(handler!.authDb.findApiKeyByHash(body.key)).toBeNull();
-    expect(handler!.authDb.findApiKeyByHash(hashToken(body.key))).not.toBeNull();
+    // Only SHA-256 hash is stored in auth.db, never the plaintext token.
+    expect(handler!.authDb.findApiKeyByHash(token)).toBeNull();
+    expect(handler!.authDb.findApiKeyByHash(hashToken(token))).not.toBeNull();
 
     // First use records last_used_at.
     const r1 = await fetch(`${base}/api/v1/summary`, { headers: { Authorization: `Bearer ${body.key}` } });
