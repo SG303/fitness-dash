@@ -56,21 +56,25 @@ fetches body weight.
 Requires Docker with Compose.
 
 ```sh
-cp .env.example .env    # set DATA_DIR, PORT and APP_ORIGIN
+cp .env.example .env    # set DATA_DIR, PORT and APP_URL
 docker compose up -d --build
 ```
 
-Two containers start: Caddy serves the app and `trainingsdaten.json`, and the
-log service (`log/`) is the only writer of that file. Caddy forwards `/api/*`
-to it; the log service sits on an internal network and has no port of its
-own. The data directory must belong to uid 1000 and must already contain
+Two containers start: Caddy serves the static app shell and proxies `/api/*`
+and `/data/*` to the log service (`log/`), which is the only reader and writer
+of `trainingsdaten.json` (and reads optional `gewichtsdaten.json` from
+`WEIGHT_DIR`). The log service sits on an internal network and has no port of
+its own, and Caddy has no mount to the data or weight directories. The data
+directory must belong to uid 1000 and must already contain
 `trainingsdaten.json` (for a fresh start, copy `sample-data/trainingsdaten.json`):
 the log service never creates the file and reports itself unhealthy while it
-is missing or broken. Only `trainingsdaten.json` is served from the directory.
+is missing or broken. All containers run with `read_only`, `cap_drop: [ALL]`,
+`no-new-privileges` and container healthchecks (`compose.yaml` runs Caddy as
+uid 1000 on internal port 8080 via `CADDY_PORT=8080`).
 
-`APP_ORIGIN` is the exact origin the app is opened from (for example
-`https://fitness.example.com`); the log service refuses records from any
-other origin and does not start without it.
+`APP_URL` (or `APP_ORIGIN`) is the exact origin the app is opened from (for
+example `https://fitness.example.com`); the log service refuses records from
+any other origin and does not start without it.
 
 The dashboard listens on all interfaces on `PORT` (default 8090). There is no
 login, and this port reaches an endpoint that writes your data: use it for
@@ -79,8 +83,12 @@ production, see [Tailnet-only access](#tailnet-only-access).
 
 ### Log service
 
-- `GET /api/health`: 200 with the file's `revision` when the data file is
-  valid, else 503 (used as the container healthcheck).
+- `GET /api/health`: 200 with `{"status":"ok","version":"..."}` when the data
+  file is valid, else 503 (used as the container healthcheck; never exposes
+  data).
+- `GET /data/trainingsdaten.json` and `GET /data/gewichtsdaten.json`: serve the
+  training file from `DATA_DIR` and the optional weight file from `WEIGHT_DIR`
+  with `Cache-Control: private, no-cache` (404 when missing).
 - `POST /api/records`: a batch `{ "base_revision", "recovery"?, "records" }`
   of at most 100 records and 256 KB; the records and their rules are in
   `src/lib/records.ts`. The answer lists `accepted`, `duplicate` or
@@ -217,7 +225,9 @@ Only measurements that Withings surely attributes to your profile count:
 those the scale assigned to you and those you entered yourself. Measurements
 the scale could not assign to one person are left out until you assign them
 to yourself in the Withings app. The tokens stay in the `withings-state`
-volume; Caddy serves only `gewichtsdaten.json` from the service.
+volume; the Withings container has its own internal `/health` healthcheck, and
+the log service serves `gewichtsdaten.json` read-only from the shared weight
+volume.
 
 The trend uses the first measurement of each day and smooths it with a
 half-life of seven days, weighted by the time between measurements; after more

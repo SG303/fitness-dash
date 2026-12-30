@@ -21,7 +21,7 @@ personal data; English for everything in the repo; talk to me in German.
 - Lint and types: `npm run lint && npm run typecheck`
 - Run locally: `npm run dev` (binds 0.0.0.0, port 5173, temp copy of the
   sample data; `DATA_DIR=<dir>` copies real data instead)
-- Run as a service: `docker compose up -d --build` (port and `APP_ORIGIN` from
+- Run as a service: `docker compose up -d --build` (port and `APP_URL` from
   `.env`, default port 8090)
 - With the Withings sync: `docker compose --profile withings up -d --build`
 
@@ -100,23 +100,34 @@ the GitHub release with the CHANGELOG section as notes.
   colours `--load-1` … `--load-5` and the figure colours `--fig-*` in
   `app.css` were checked for clear steps against the body in both themes.
 - Mount the data directory, not the file: the log service replaces the file, and a
-  single-file bind mount would keep the old inode. `Caddyfile` exposes only
-  `/data/trainingsdaten.json`; the directory also holds private photos.
+  single-file bind mount would keep the old inode. Caddy does not mount the data
+  or weight directories at all; it proxies `/data/trainingsdaten.json`,
+  `/data/gewichtsdaten.json` and `/api/*` to `log:8080` and blocks
+  `/api/internal/*` with `404`.
 - The log service lives in `log/`: `server.ts` holds the HTTP handler and the
   file I/O (tested against temp files in `server.test.ts`), `main.ts` starts
   it. Node runs the TypeScript directly (erasable syntax, no dependencies),
-  importing the rules from `src/lib/records.ts`. It keeps no state in
-  memory: every batch reads the file inside the write lock and writes it
-  atomically (temp file, fsync, rename, fsync of the directory) before
-  answering. It never creates the data file. `vite.config.ts` mounts the same
-  handler for `npm run dev`.
+  importing the rules from `src/lib/records.ts`. It reads `DATA_DIR` and
+  optional `WEIGHT_DIR`, accepts `APP_URL` (with `APP_ORIGIN` as alias), reports
+  `{"status":"ok","version":"..."}` on `GET /api/health` (no data), and serves
+  `/data/trainingsdaten.json` and `/data/gewichtsdaten.json` with
+  `Cache-Control: private, no-cache`. It keeps no state in memory: every batch
+  reads the file inside the write lock and writes it atomically (temp file,
+  fsync, rename, fsync of the directory) before answering. It never creates the
+  data file. `vite.config.ts` mounts the same handler for `npm run dev`.
 - The optional Withings service lives in `withings/` (compose profile
   `withings`): `withings.ts` holds the API calls and the conversion as
-  testable functions, `server.ts` the OAuth pages and the 15-minute sync.
+  testable functions, `server.ts` the OAuth pages, internal `GET /health`
+  (container healthcheck, not routed by Caddy) and the 15-minute sync.
   Node runs the TypeScript directly, so it uses only erasable syntax and no
   dependencies. It writes `gewichtsdaten.json` to its own volume and never
   touches the Hermes data. Keep only measurements whose `attrib` surely
   belongs to the user (scale used by several people).
+- Container hardening: all three containers run with `read_only`, `cap_drop:
+  [ALL]`, `no-new-privileges`, `tmpfs` and container healthchecks. The web image
+  prepares user `1000:1000` and listens on `CADDY_PORT` (default `80` for
+  rolling-upgrade compatibility; `compose.yaml` runs `user: "1000:1000"` on
+  `8080`).
 - Never commit real training data; `sample-data/` is fictional. The same goes
   for weight data, client IDs, secrets and the real callback URL.
 - UI copy is German (de-CH, "ss" instead of "ß"); code and docs are English.
@@ -131,4 +142,7 @@ the GitHub release with the CHANGELOG section as notes.
 
 ## Deviations from baseline
 
-none
+- app-standard, stack and processes: static Svelte 5 SPA served by Caddy plus separate `log` and optional `withings` Node containers instead of a single SvelteKit `adapter-node` container, because this isolates the internet-facing OAuth sync from the internal log writer and avoids a rewrite.
+- app-standard, database (fixed): `trainingsdaten.json` and `gewichtsdaten.json` stay JSON files (`schema_version` 1) instead of moving into SQLite, because external readers (Hermes), device exports/imports and atomic file backups rely on them.
+- app-standard, security headers (fixed): `style-src 'self' 'unsafe-inline'` stays allowed for Svelte transitions and dynamic SVG styles; scripts, fonts and connections stay strictly `'self'`.
+- app-standard, colours: the muscle map keeps its five-step green load ramp (`--load-1`..`--load-5`) and hatching (`--none-fill`) beyond the single `--accent`, because the body heatmap needs five distinguishable load steps.

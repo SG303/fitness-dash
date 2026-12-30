@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createWithingsService } from './server.ts';
 import {
   MEASURE_URL,
   TOKEN_URL,
@@ -154,5 +157,37 @@ describe('toWeightFile', () => {
     );
     expect(file.measurements).toEqual([]);
     expect(skipped).toEqual({});
+  });
+});
+
+describe('withings server', () => {
+  let server: Server | undefined;
+
+  afterEach(async () => {
+    if (server) await new Promise((resolve) => server!.close(resolve));
+    server = undefined;
+  });
+
+  it('answers 200 with status and version on /health and serves the status page on /withings/', async () => {
+    const service = createWithingsService({
+      config,
+      tokenFile: '/nonexistent/tokens.json',
+      outFile: '/nonexistent/gewichtsdaten.json',
+      version: '1.1.0',
+    });
+    server = createServer((req, res) => void service.handler(req, res));
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    const health = await fetch(`${base}/health`);
+    expect(health.status).toBe(200);
+    expect(health.headers.get('cache-control')).toBe('no-store');
+    expect(await health.json()).toEqual({ status: 'ok', version: '1.1.0' });
+
+    const page = await fetch(`${base}/withings/`);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain('Nicht verbunden.');
+
+    expect((await fetch(`${base}/health`, { method: 'POST' })).status).toBe(405);
   });
 });
