@@ -108,21 +108,23 @@ the GitHub release with the CHANGELOG section as notes.
   `/api/internal/*` with `404`.
 - The log service lives in `log/`: `db.ts` holds all `node:sqlite` access
   (`$DATA_DIR/auth.db` with WAL, `foreign_keys = ON`, `busy_timeout = 5000`,
-  `user_version` migrations with mandatory pre-migration backup, and daily
-  03:00 backups via `VACUUM INTO` + `PRAGMA integrity_check` alongside
-  validated copies of `trainingsdaten.json` in `BACKUP_DIR`, keeping
-  `BACKUP_KEEP` snapshots), `auth.ts` holds setup codes (`$DATA_DIR/setup-code`,
-  mode `0600`), scrypt password hashing, concurrency-safe rate limiting
-  (5 attempts / 60 s per IP and per username, counted before scrypt),
-  `fitness_dash_session` cookies (`HttpOnly`, `SameSite=Lax`, 90-day server
-  inactivity TTL) and Origin checks, `reset-password.ts` is the server-side
-  reset CLI, `server.ts` holds the HTTP handler and atomic file I/O (tested in
-  `server.test.ts` and `auth.test.ts`), and `main.ts` starts it. Node runs the
-  TypeScript directly (erasable syntax, no dependencies), importing the rules
-  from `src/lib/records.ts`. It reads `DATA_DIR`, optional `WEIGHT_DIR`,
-  `APP_URL` (alias `APP_ORIGIN`), `BACKUP_DIR`, `BACKUP_KEEP`, `TZ` and
-  `AUTH_REQUIRED` (default `false` in `1.5.0`), reports
-  `{"status":"ok","version":"..."}` on `GET /api/health` (checks both
+  `user_version` migrations with mandatory pre-migration backup, `app_meta`
+  version tracking with mandatory verified pre-version backups whenever a new
+  app version starts against an existing database, and daily 03:00 backups via
+  `VACUUM INTO` + `PRAGMA integrity_check` alongside validated copies of
+  `trainingsdaten.json` in `BACKUP_DIR`, keeping `BACKUP_KEEP` snapshots),
+  `auth.ts` holds setup codes (`$DATA_DIR/setup-code`, mode `0600`), scrypt
+  password hashing, concurrency-safe rate limiting (5 attempts / 60 s per IP
+  and per username, counted before scrypt), `fitness_dash_session` cookies
+  (`HttpOnly`, `SameSite=Lax`, 90-day server inactivity TTL) and Origin checks,
+  `reset-password.ts` is the server-side reset CLI, `server.ts` holds the HTTP
+  handler and atomic file I/O (tested in `server.test.ts`, `auth.test.ts` and
+  `api.test.ts`), and `main.ts` starts it. Node runs the TypeScript directly
+  (erasable syntax, no dependencies), importing the rules from
+  `src/lib/records.ts` and `src/lib/model.ts`. It reads `DATA_DIR`, optional
+  `WEIGHT_DIR`, `APP_URL` (alias `APP_ORIGIN`), `BACKUP_DIR`, `BACKUP_KEEP`,
+  `TZ` and `AUTH_REQUIRED` (default `true`; `false` only for dev/rollback),
+  reports `{"status":"ok","version":"..."}` on `GET /api/health` (checks both
   `trainingsdaten.json` and `auth.db`, no data), serves
   `/api/v1/training` (alias `/data/trainingsdaten.json`), `/api/v1/weight`
   (alias `/data/gewichtsdaten.json`), `/api/v1/summary`, `/api/v1/openapi.json`
@@ -131,14 +133,14 @@ the GitHub release with the CHANGELOG section as notes.
   (`fdash_` + 32 random bytes, SHA-256 stored in `api_keys`, max 30 per user,
   `last_used_at` throttled to 1×/min, regex-free `Authorization: Bearer`
   parsing where Bearer overrides cookies and invalid/revoked keys always return
-  `401` even when `AUTH_REQUIRED=false`, while valid read keys return `403` on
-  `session` routes and `/api/internal/auth-check`), and backs Caddy's
-  `forward_auth` on `/withings/*` via `/api/internal/auth-check` (browser
-  session only, blocked externally with `404`). Training writes keep no state
-  in memory: every batch reads the file inside the write lock and writes it
-  atomically (temp file, fsync, rename, fsync of the directory) before
-  answering. It never creates `trainingsdaten.json`. `vite.config.ts` mounts
-  the same handler for `npm run dev`.
+  `401`, while valid read keys return `403` on `session` routes and
+  `/api/internal/auth-check`), and backs Caddy's `forward_auth` on
+  `/withings/*` via `/api/internal/auth-check` (browser session only, blocked
+  externally with `404`). Training writes keep no state in memory: every batch
+  reads the file inside the write lock and writes it atomically (temp file,
+  fsync, rename, fsync of the directory) before answering. It never creates
+  `trainingsdaten.json`. `vite.config.ts` mounts the same handler for
+  `npm run dev`.
 - Gym-safe `401` handling: `src/lib/auth.svelte.ts` tracks session and backup
   status; background refreshes, weight loads and sync loops never pop a modal
   overlay on `401` and never drop outbox records or drafts. During active
@@ -155,11 +157,10 @@ the GitHub release with the CHANGELOG section as notes.
   dependencies. It writes `gewichtsdaten.json` to its own volume and never
   touches the Hermes data. Keep only measurements whose `attrib` surely
   belongs to the user (scale used by several people).
-- Container hardening: all three containers run with `read_only`, `cap_drop:
-  [ALL]`, `no-new-privileges`, `tmpfs` and container healthchecks. The web image
-  prepares user `1000:1000` and listens on `CADDY_PORT` (default `80` for
-  rolling-upgrade compatibility; `compose.yaml` runs `user: "1000:1000"` on
-  `8080`).
+- Container hardening: all three containers run non-root (`uid 1000`) with
+  `read_only`, `cap_drop: [ALL]`, `no-new-privileges`, `tmpfs` and container
+  healthchecks. The web image runs as `USER 1000:1000` listening on
+  `CADDY_PORT` (default `8080`).
 - Never commit real training data; `sample-data/` is fictional. The same goes
   for weight data, client IDs, secrets and the real callback URL.
 - UI copy is bilingual: German (`de-CH`, "ss" instead of "ß") and English

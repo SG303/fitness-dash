@@ -55,7 +55,7 @@ export interface Options {
   version?: string;
   /** The app's configured origin (APP_URL / APP_ORIGIN). Null only for dev/test without fixed origin. */
   origin: string | null;
-  /** Require a valid session or API key for protected routes. Default false in 1.5.0. */
+  /** Require a valid session or API key for protected routes. Default true from 1.6.0. */
   authRequired?: boolean;
   /** Existing AuthDb instance; when omitted, opens $dataDir/auth.db automatically. */
   authDb?: AuthDb;
@@ -232,7 +232,7 @@ export function createHandler(options: Options) {
   const flush = options.flush ?? flushFile;
   const now = options.now ?? (() => new Date());
   const version = options.version ?? 'dev';
-  const authRequired = options.authRequired ?? false;
+  const authRequired = options.authRequired ?? true;
   const dataDir = options.dataDir ?? dirname(options.file);
   const backupDir = options.backupDir ?? join(dataDir, 'backups');
   const backupKeep = options.backupKeep ?? 14;

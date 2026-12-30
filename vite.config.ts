@@ -29,7 +29,7 @@ function dataFiles(): Plugin {
     const copy = join(dir, 'trainingsdaten.json');
     copyFileSync(resolve(process.env.DATA_DIR ?? 'sample-data', 'trainingsdaten.json'), copy);
     const weightFile = resolve(process.env.WEIGHT_DIR ?? 'sample-data', 'gewichtsdaten.json');
-    const authRequired = process.env.AUTH_REQUIRED === 'true';
+    const authRequired = process.env.AUTH_REQUIRED !== 'false';
     // The dev server has no fixed origin; it only ever runs on a test machine.
     const api = createHandler({
       file: copy,

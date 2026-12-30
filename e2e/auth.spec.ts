@@ -15,26 +15,18 @@ interface DataFile {
 
 const serverFile = async (page: Page): Promise<DataFile> => (await page.request.get('/data/trainingsdaten.json')).json();
 
-async function openReady(page: Page) {
+async function signIn(page: Page, password = PASS_2) {
   await page.goto('/');
-  await expect(page.getByRole('button', { name: /^Training [A-Z] (starten|fortsetzen)$/ })).toBeVisible();
-}
-
-async function signInViaMore(page: Page, password = PASS_2) {
-  await page.goto('/#mehr');
-  await expect(page.getByRole('heading', { name: 'Einstellungen' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Anmelden' })).toBeVisible();
   await page.getByLabel('Benutzername').fill(USER);
   await page.getByLabel('Passwort', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Anmelden' }).click();
-  await expect(page.getByText(`Angemeldet als ${USER}.`)).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Training [A-Z] (starten|fortsetzen)$/ })).toBeVisible();
 }
 
-test('sets up account with setup-code, shows backup status, changes password, and logs out/in', async ({ page }) => {
-  await openReady(page);
-  await page.getByRole('navigation', { name: 'Navigation' }).getByRole('link', { name: 'Mehr' }).click();
-  await expect(page.getByRole('heading', { name: 'Einstellungen' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Sicherungen' })).toBeVisible();
-  await expect(page.getByText(/Letzte Sicherung:/)).toBeVisible();
+test('sets up account on lock screen with setup-code, shows backup status, changes password, and logs out/in', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Konto einrichten' })).toBeVisible();
 
   const codeFile = join(STATE_DIR, 'setup-code');
   expect(existsSync(codeFile)).toBe(true);
@@ -46,8 +38,14 @@ test('sets up account with setup-code, shows backup status, changes password, an
   await page.getByLabel('Passwort wiederholen').fill(PASS_1);
   await page.getByRole('button', { name: 'Konto einrichten' }).click();
 
-  await expect(page.getByText(`Angemeldet als ${USER}.`)).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Training [A-Z] (starten|fortsetzen)$/ })).toBeVisible();
   expect(existsSync(codeFile)).toBe(false);
+
+  await page.getByRole('navigation', { name: 'Navigation' }).getByRole('link', { name: 'Mehr' }).click();
+  await expect(page.getByRole('heading', { name: 'Einstellungen' })).toBeVisible();
+  await expect(page.getByText(`Angemeldet als ${USER}.`)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sicherungen' })).toBeVisible();
+  await expect(page.getByText(/Letzte Sicherung:/)).toBeVisible();
 
   // Change password.
   await page.getByRole('button', { name: 'Passwort ändern' }).click();
@@ -57,18 +55,17 @@ test('sets up account with setup-code, shows backup status, changes password, an
   await page.getByRole('button', { name: 'Passwort ändern' }).click();
   await expect(page.getByText(/Passwort geändert/)).toBeVisible();
 
-  // Logout and sign back in with the new password.
+  // Logout -> returns to locked Login screen, then sign back in with the new password.
   await page.getByRole('button', { name: 'Abmelden', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Anmelden' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Anmelden' })).toBeVisible();
   await page.getByLabel('Benutzername').fill(USER);
   await page.getByLabel('Passwort', { exact: true }).fill(PASS_2);
   await page.getByRole('button', { name: 'Anmelden' }).click();
-  await expect(page.getByText(`Angemeldet als ${USER}.`)).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Training [A-Z] (starten|fortsetzen)$/ })).toBeVisible();
 });
 
 test('handles first and second 401 mid-workout without modal or data loss, and syncs once on re-login', async ({ page }) => {
-  await signInViaMore(page);
-  await openReady(page);
+  await signIn(page);
   const before = new Set(Object.keys((await serverFile(page)).sessions));
 
   await page.getByRole('button', { name: /^Training [A-Z] starten$/ }).click();
@@ -149,8 +146,7 @@ test('handles first and second 401 mid-workout without modal or data loss, and s
 });
 
 test('keeps unsaved PlanEditor input when session expires and user signs in', async ({ page }) => {
-  await signInViaMore(page);
-  await openReady(page);
+  await signIn(page);
   await page.getByRole('navigation', { name: 'Navigation' }).getByRole('link', { name: 'Pläne' }).click();
   await expect(page).toHaveURL(/#plaene$/);
 
@@ -185,8 +181,7 @@ test('keeps unsaved PlanEditor input when session expires and user signs in', as
 });
 
 test('warns before logout when unsent records or draft exist and clears local caches on confirm', async ({ page }) => {
-  await signInViaMore(page);
-  await openReady(page);
+  await signIn(page);
   await page.getByRole('button', { name: /^Training [A-Z] starten$/ }).click();
   await expect(page).toHaveURL(/#training$/);
 
@@ -231,7 +226,8 @@ test('warns before logout when unsent records or draft exist and clears local ca
 });
 
 test('creates a read-only API key in settings, queries /api/v1/, shows last used, and revokes immediately', async ({ page }) => {
-  await signInViaMore(page);
+  await signIn(page);
+  await page.getByRole('navigation', { name: 'Navigation' }).getByRole('link', { name: 'Mehr' }).click();
   await expect(page.getByRole('heading', { name: 'API-Schlüssel' })).toBeVisible();
 
   await page.getByLabel('Name für neuen Schlüssel').fill('hermes-fitness');

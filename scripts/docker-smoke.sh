@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Docker smoke test: builds the three images, starts them with full container
-# hardening (non-root web on 8080, read-only rootfs, cap_drop ALL,
-# no-new-privileges), tests both AUTH_REQUIRED=false (1.4.0 default) and
-# AUTH_REQUIRED=true (login wall, Caddy forward_auth on /withings/*, persistence
-# of auth.db + backups across log container restarts), plus legacy port 80 startup.
+# hardening (web image runs as default uid 1000 on port 8080 without --user or
+# CADDY_PORT overrides; log runs with default AUTH_REQUIRED=true without env
+# override; read-only rootfs, cap_drop ALL, no-new-privileges), checks the auth
+# wall, setup-code, login, Caddy forward_auth on /withings/*, restart persistence
+# of auth.db + backups, and read-only API keys.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PREFIX="fitness-dash-smoke"
 WEB="$PREFIX-web"
-WEB_LEGACY="$PREFIX-web-legacy"
 LOG="$PREFIX-log"
 WITHINGS="$PREFIX-withings"
 DATA="$(mktemp -d)"
@@ -17,7 +17,7 @@ WEIGHT="$(mktemp -d)"
 VERSION="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version")"
 
 remove_containers() {
-	docker rm -f -v "$WEB" "$WEB_LEGACY" "$LOG" "$WITHINGS" >/dev/null 2>&1 || true
+	docker rm -f -v "$WEB" "$LOG" "$WITHINGS" >/dev/null 2>&1 || true
 	docker network rm "$PREFIX" >/dev/null 2>&1 || true
 }
 cleanup() {
@@ -76,13 +76,12 @@ expect_status() {
 }
 
 start_log() {
-	local auth_required="$1"
 	docker rm -f "$LOG" >/dev/null 2>&1 || true
+	# Intentionally omits AUTH_REQUIRED to verify the default is true.
 	docker run -d --name "$LOG" --network "$PREFIX" --network-alias log \
 		--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
 		-e APP_URL=http://127.0.0.1:8080 -e DATA_DIR=/data -e WEIGHT_DIR=/weight \
 		-e BACKUP_DIR=/data/backups -e BACKUP_KEEP=14 -e TZ=Europe/Zurich \
-		-e AUTH_REQUIRED="$auth_required" \
 		-v "$DATA:/data" -v "$WEIGHT:/weight:ro" "$LOG:test" >/dev/null
 	wait_healthy "$LOG"
 }
@@ -98,8 +97,7 @@ chmod 777 "$DATA"
 chmod 755 "$WEIGHT"
 docker network create --internal "$PREFIX" >/dev/null
 
-# 1. Default mode (AUTH_REQUIRED=false)
-start_log "false"
+start_log
 
 docker run -d --name "$WITHINGS" --network "$PREFIX" --network-alias withings \
 	--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
@@ -107,8 +105,8 @@ docker run -d --name "$WITHINGS" --network "$PREFIX" --network-alias withings \
 	-e WITHINGS_REDIRECT_URI=https://fitness.example.com/withings/callback \
 	"$WITHINGS:test" >/dev/null
 
+# Intentionally omits --user and -e CADDY_PORT to prove the web image defaults to uid 1000 on :8080.
 docker run -d --name "$WEB" --network "$PREFIX" \
-	--user 1000:1000 -e CADDY_PORT=8080 \
 	--read-only --tmpfs /tmp --tmpfs /config:uid=1000,gid=1000 --tmpfs /data:uid=1000,gid=1000 \
 	--cap-drop ALL --security-opt no-new-privileges:true \
 	"$WEB:test" >/dev/null
@@ -116,6 +114,14 @@ docker run -d --name "$WEB" --network "$PREFIX" \
 wait_healthy "$WITHINGS"
 wait_healthy "$WEB"
 
+web_uid="$(docker exec "$WEB" id -u)"
+if [[ "$web_uid" != "1000" ]]; then
+	echo "FAIL: expected web image default uid 1000, got $web_uid" >&2
+	exit 1
+fi
+echo "ok: web image runs as uid 1000 by default on port 8080"
+
+# 1. Open routes and default mandatory login wall (AUTH_REQUIRED=true by default).
 expect "$WEB" 8080 / '<div id="app">'
 expect "$WEB" 8080 /healthz 'ok'
 health_body="$(docker exec "$WEB" wget -q -T 5 -O - http://127.0.0.1:8080/api/health)"
@@ -124,12 +130,14 @@ if [[ "$health_body" != *"\"status\":\"ok\""* || "$health_body" != *"\"version\"
 	exit 1
 fi
 echo "ok: /api/health returns status ok and version $VERSION without revision"
-expect "$WEB" 8080 /api/v1/auth/session '"authRequired":false'
-expect "$WEB" 8080 /api/v1/backup/status '"ok":true'
-expect "$WEB" 8080 /data/trainingsdaten.json '"schema_version"'
-expect "$WEB" 8080 /data/gewichtsdaten.json '"measurements"'
+expect "$WEB" 8080 /api/v1/auth/session '"authRequired":true'
 expect_status "$WEB" 8080 /api/internal/auth-check 404
-expect "$WEB" 8080 /withings/ 'Nicht verbunden.'
+expect_status "$WEB" 8080 /data/trainingsdaten.json 401
+expect_status "$WEB" 8080 /data/gewichtsdaten.json 401
+expect_status "$WEB" 8080 /api/v1/training 401
+expect_status "$WEB" 8080 /api/v1/summary 401
+expect_status "$WEB" 8080 /api/v1/backup/status 401
+expect_status "$WEB" 8080 /withings/ 401
 
 # Verify setup-code was created (mode 0600) and never leaked into container logs.
 setup_mode="$(docker exec "$LOG" stat -c '%a' /data/setup-code 2>/dev/null || true)"
@@ -144,19 +152,7 @@ if docker logs "$LOG" 2>&1 | grep -Fq "$SETUP_CODE"; then
 fi
 echo "ok: setup-code created (mode 600) and never logged"
 
-# 2. Protected mode (AUTH_REQUIRED=true): data, backup and /withings/* via Caddy forward_auth return 401.
-start_log "true"
-
-expect "$WEB" 8080 /api/health "\"version\":\"$VERSION\""
-expect "$WEB" 8080 /api/v1/auth/session '"authRequired":true'
-expect_status "$WEB" 8080 /api/internal/auth-check 404
-expect_status "$WEB" 8080 /data/trainingsdaten.json 401
-expect_status "$WEB" 8080 /data/gewichtsdaten.json 401
-expect_status "$WEB" 8080 /api/v1/backup/status 401
-expect_status "$WEB" 8080 /withings/ 401
-
-# Run setup through Caddy, verify authenticated access to /data/*, /api/v1/backup/status and /withings/*,
-# then restart log container and prove auth.db + session + backups survive restart.
+# 2. Setup through Caddy, verify setup-code deletion, restart log, and verify persistence.
 COOKIE="$(docker exec -e SETUP_CODE="$SETUP_CODE" "$LOG" node -e '
 (async () => {
   const res = await fetch("http://fitness-dash-smoke-web:8080/api/v1/auth/setup", {
@@ -179,8 +175,8 @@ if docker exec "$LOG" test -e /data/setup-code; then
 fi
 echo "ok: setup-code deleted after setup"
 
-# Restart log container and verify session, data, backup and /withings/* through Caddy forward_auth still work.
-start_log "true"
+# Restart log container and verify session, data, backup and /withings/* through Caddy forward_auth survive.
+start_log
 
 docker exec -e COOKIE="$COOKIE" "$LOG" node -e '
 (async () => {
@@ -202,7 +198,7 @@ docker exec -e COOKIE="$COOKIE" "$LOG" node -e '
 '
 echo "ok: auth.db, session, backups and Caddy forward_auth (/withings/*) survived restart"
 
-# Create a read-only API key through Caddy, verify /api/v1/* read access, 403 on write & /withings/*, and immediate revoke.
+# 3. Create a read-only API key through Caddy, verify /api/v1/* read access, 403 on write & /withings/*, and immediate revoke.
 docker exec -e COOKIE="$COOKIE" "$LOG" node -e '
 (async () => {
   const base = "http://fitness-dash-smoke-web:8080";
@@ -230,7 +226,6 @@ docker exec -e COOKIE="$COOKIE" "$LOG" node -e '
     }
   }
 
-  // Read-only key must be refused with 403 on /withings/* (via Caddy forward_auth) and POST /api/v1/records.
   const withingsRes = await fetch(base + "/withings/", { headers: bearer });
   if (withingsRes.status !== 403) { console.error("expected 403 on /withings/ with read key, got", withingsRes.status); process.exit(1); }
 
@@ -241,7 +236,6 @@ docker exec -e COOKIE="$COOKIE" "$LOG" node -e '
   });
   if (writeRes.status !== 403) { console.error("expected 403 on POST /api/v1/records with read key, got", writeRes.status); process.exit(1); }
 
-  // Revoke key and verify immediate 401.
   const delRes = await fetch(base + "/api/v1/auth/keys/" + id, {
     method: "DELETE",
     headers: { Origin: "http://127.0.0.1:8080", Cookie: process.env.COOKIE },
@@ -253,13 +247,5 @@ docker exec -e COOKIE="$COOKIE" "$LOG" node -e '
 })();
 '
 echo "ok: read-only API key works on /api/v1/*, gets 403 on /withings/* and writes, and revokes immediately"
-
-# 3. Legacy compatibility mode: web started without CADDY_PORT (default :80) as on old Compose files.
-docker run -d --name "$WEB_LEGACY" --network "$PREFIX" \
-	--read-only --tmpfs /config --tmpfs /data \
-	"$WEB:test" >/dev/null
-wait_healthy "$WEB_LEGACY"
-expect "$WEB_LEGACY" 80 /healthz 'ok'
-expect "$WEB_LEGACY" 80 /api/health "\"version\":\"$VERSION\""
 
 echo "Docker smoke test passed"

@@ -2,7 +2,7 @@
 	admin off
 }
 
-:{$CADDY_PORT:80} {
+:{$CADDY_PORT:8080} {
 	encode zstd gzip
 	header {
 		-Server

@@ -7,12 +7,14 @@ COPY . .
 RUN npm run build
 
 # Serve the app shell with Caddy and proxy data, log and Withings routes.
-# Non-root user 1000:1000 is prepared here; Compose sets user and CADDY_PORT=8080
-# during rollout, before the image switches its default user and port in a later step.
+# Runs non-root as uid/gid 1000 on internal port 8080.
 FROM caddy:2.11-alpine
-RUN addgroup -g 1000 app && adduser -D -u 1000 -G app app
+RUN addgroup -g 1000 app && adduser -D -u 1000 -G app app \
+  && mkdir -p /config /data && chown -R 1000:1000 /config /data
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/dist /srv/app
-EXPOSE 80 8080
+ENV CADDY_PORT=8080
+USER 1000:1000
+EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s \
-  CMD wget -q -O /dev/null "http://127.0.0.1:${CADDY_PORT:-80}/healthz" || exit 1
+  CMD wget -q -O /dev/null "http://127.0.0.1:${CADDY_PORT:-8080}/healthz" || exit 1

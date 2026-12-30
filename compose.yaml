@@ -8,7 +8,7 @@ services:
       CADDY_PORT: "8080"
     # For local tests only: never publish an unprotected port on a host without
     # a firewall; in production, put the app behind a proxy that admits only
-    # your tailnet and enable AUTH_REQUIRED=true once all clients use auth.
+    # your tailnet (in addition to the built-in login).
     ports:
       - "${PORT:-8090}:8080"
     read_only: true
@@ -37,7 +37,7 @@ services:
       BACKUP_DIR: ${BACKUP_DIR:-/data/backups}
       BACKUP_KEEP: ${BACKUP_KEEP:-14}
       TZ: ${TZ:-Europe/Zurich}
-      AUTH_REQUIRED: ${AUTH_REQUIRED:-false}
+      AUTH_REQUIRED: ${AUTH_REQUIRED:-true}
     volumes:
       # Must be writable by uid 1000; the service never creates trainingsdaten.json.
       - "${DATA_DIR:?Set DATA_DIR in .env}:/data"

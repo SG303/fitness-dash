@@ -45,7 +45,7 @@ let base: string;
 
 async function start(options: Partial<Options> = {}) {
   server = createServer(
-    createHandler({ file, version: '1.1.0', origin: ORIGIN, now: () => new Date('2026-12-01T18:00:00.000Z'), ...options }),
+    createHandler({ file, version: '1.6.0', origin: ORIGIN, authRequired: false, now: () => new Date('2026-12-01T18:00:00.000Z'), ...options }),
   );
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -192,6 +192,7 @@ describe('log service', () => {
     const handler = createHandler({
       file,
       origin: ORIGIN,
+      authRequired: false,
       write: async (path, content) => {
         await gate;
         await writeAtomic(path, content);
@@ -314,7 +315,7 @@ describe('log service', () => {
     await start();
     const res = await fetch(`${base}/api/health`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ status: 'ok', version: '1.1.0' });
+    expect(await res.json()).toEqual({ status: 'ok', version: '1.6.0' });
   });
 
   it('serves trainingsdaten.json and optional gewichtsdaten.json with private no-cache headers', async () => {
