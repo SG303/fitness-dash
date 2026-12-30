@@ -18,6 +18,7 @@
   let newName = $state('');
   let newMeasurement = $state<Measurement>('reps_weight');
   let confirmRemove = $state<string | null>(null);
+  let saving = $state(false);
 
   const t = $derived(i18n.t);
   const keys = $derived(model.rotation);
@@ -42,6 +43,8 @@
   }
 
   async function send(key: string, exercises: RawPlanExercise[], removed: boolean, done: string) {
+    if (saving) return;
+    saving = true;
     try {
       const now = new Date();
       await record([
@@ -54,6 +57,8 @@
       message = done;
     } catch {
       message = t.plans.saveFailed;
+    } finally {
+      saving = false;
     }
   }
 
@@ -94,6 +99,7 @@
             <button
               type="button"
               class="danger"
+              disabled={saving}
               onclick={() => void send(key, model.plans[key].exercises, true, t.plans.removedPlan(key)).then(() => (confirmRemove = null))}
             >
               {t.common.remove}
@@ -189,17 +195,17 @@
 
       {#if edits[key]}
         <div class="actions">
-          <button type="button" class="primary" onclick={() => send(key, exercisesOf(key), false, t.plans.savedPlan(key))}>
+          <button type="button" class="primary" disabled={saving} onclick={() => send(key, exercisesOf(key), false, t.plans.savedPlan(key))}>
             {t.plans.savePlanBtn(key)}
           </button>
-          <button type="button" class="link" onclick={() => change(key, model.plans[key]?.exercises ?? [])}>{t.plans.discardChanges}</button>
+          <button type="button" class="link" disabled={saving} onclick={() => change(key, model.plans[key]?.exercises ?? [])}>{t.plans.discardChanges}</button>
         </div>
       {/if}
     </section>
   {/each}
 
   {#if nextPlanKey(Object.keys(model.plans))}
-    <button type="button" class="quiet new-plan" onclick={addPlan}>{t.plans.addPlanBtn(nextPlanKey(Object.keys(model.plans))!)}</button>
+    <button type="button" class="quiet new-plan" disabled={saving} onclick={addPlan}>{t.plans.addPlanBtn(nextPlanKey(Object.keys(model.plans))!)}</button>
   {/if}
 </section>
 

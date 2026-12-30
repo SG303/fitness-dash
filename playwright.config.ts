@@ -1,4 +1,8 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
+
+const E2E_TEMP_DIR = process.env.E2E_TEMP_DIR || join(tmpdir(), 'fitness-dash-e2e-state');
 
 /**
  * End-to-end tests against the built app. `vite preview` serves dist/ and runs
@@ -23,5 +27,9 @@ export default defineConfig({
     url: 'http://127.0.0.1:4173',
     reuseExistingServer: false,
     timeout: 120_000,
+    env: {
+      ...process.env,
+      E2E_TEMP_DIR,
+    },
   },
 });

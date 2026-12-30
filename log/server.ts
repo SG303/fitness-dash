@@ -1,39 +1,84 @@
 /**
- * Log service: the only writer of trainingsdaten.json. It takes batches of
- * records from the app (POST /api/records), applies them with the shared
- * rules of src/lib/records.ts and writes the file atomically before it
- * answers. Caddy forwards /api/* here; the service is not reachable otherwise.
+ * Log service: the only writer of trainingsdaten.json, owner of auth.db
+ * (accounts & sessions), and daily backup runner. Caddy forwards /api/* and
+ * /data/* here and calls /api/internal/auth-check via forward_auth for /withings/*.
  *
- * No state in memory: every batch reads the file from disk inside the write
- * lock, so an answer never acknowledges something that is not on disk.
+ * Training writes keep no state in memory: every batch reads trainingsdaten.json
+ * inside the write lock and writes atomically before answering.
  */
 import { randomBytes } from 'node:crypto';
 import { open, readFile, rename, unlink } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename, dirname, join } from 'node:path';
 import { MAX_BATCH_BYTES, applyRecords, checkBatch, checkFile, revisionOf } from '../src/lib/records.ts';
+import {
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+  RateLimiter,
+  SESSION_TTL_MS,
+  USERNAME_RE,
+  buildClearSessionCookie,
+  buildSessionCookie,
+  deleteSetupCode,
+  ensureSetupCode,
+  getClientIp,
+  hashPassword,
+  hashToken,
+  isHttpsRequest,
+  isOriginAllowed,
+  newSessionToken,
+  resolveSession,
+  verifyDummyPassword,
+  verifyPassword,
+  verifySetupCode,
+} from './auth.ts';
+import { AuthDb, BackupManager, openAuthDb } from './db.ts';
 
 export interface Options {
   /** Path of trainingsdaten.json. */
   file: string;
+  /** Directory holding auth.db and setup-code; defaults to dirname(file). */
+  dataDir?: string;
   /** Optional path of gewichtsdaten.json; null when Withings is not set up. */
   weightFile?: string | null;
   /** App version reported by GET /api/health. */
   version?: string;
-  /** The app's origin (scheme, host, port); POSTs from any other origin are refused. Null only for the dev server. */
+  /** The app's configured origin (APP_URL / APP_ORIGIN). Null only for dev/test without fixed origin. */
   origin: string | null;
+  /** Require a valid session for data, write, backup and Withings routes. Default false in 1.4.0. */
+  authRequired?: boolean;
+  /** Existing AuthDb instance; when omitted, opens $dataDir/auth.db automatically. */
+  authDb?: AuthDb;
+  /** Directory for backups; defaults to $dataDir/backups. */
+  backupDir?: string;
+  /** Number of backups to retain; defaults to 14. */
+  backupKeep?: number;
+  /** IANA timezone for daily 03:00 backups; defaults to Europe/Zurich. */
+  timeZone?: string;
+  /** Existing BackupManager; when omitted, a new one is created (not scheduled unless started). */
+  backupManager?: BackupManager;
+  /** Create $dataDir/setup-code immediately on handler creation when no user exists (default false; main.ts/vite call ensureSetupCode). */
+  initSetupCode?: boolean;
   /** Writes the new content; replaceable in tests to simulate a failing disk. */
   write?: (path: string, content: string) => Promise<void>;
   /** Syncs the file and its directory to disk; replaceable in tests. */
   flush?: (path: string) => Promise<void>;
   now?: () => Date;
+  /** Optional test hook invoked after password verification and before the BEGIN IMMEDIATE commit. */
+  onAfterVerifyPassword?: () => Promise<void> | void;
+  /** Optional test hook to override client IP extraction. */
+  clientIp?: (req: IncomingMessage) => string;
 }
 
 class HttpError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code: string;
+  headers?: Record<string, string>;
+  constructor(status: number, message: string, code = message, headers?: Record<string, string>) {
     super(message);
     this.status = status;
+    this.code = code;
+    this.headers = headers;
   }
 }
 
@@ -103,15 +148,15 @@ export async function readData(path: string): Promise<Record<string, unknown>> {
   return json as Record<string, unknown>;
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
+function readBody(req: IncomingMessage, maxBytes = MAX_BATCH_BYTES): Promise<string> {
   return new Promise((resolve, reject) => {
     const declared = Number(req.headers['content-length']);
-    if (declared > MAX_BATCH_BYTES) return reject(new HttpError(413, 'body too large'));
+    if (declared > maxBytes) return reject(new HttpError(413, 'body too large'));
     const chunks: Buffer[] = [];
     let size = 0;
     req.on('data', (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_BATCH_BYTES) {
+      if (size > maxBytes) {
         reject(new HttpError(413, 'body too large'));
         req.destroy();
       } else chunks.push(chunk);
@@ -121,13 +166,26 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+function isJsonContentType(req: IncomingMessage): boolean {
+  const raw = req.headers['content-type'];
+  if (!raw) return false;
+  return raw.split(';')[0].trim().toLowerCase() === 'application/json';
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown, extraHeaders: Record<string, string | string[]> = {}) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
   res.end(JSON.stringify(body));
 }
 
 function sendFileJson(res: ServerResponse, body: Buffer) {
-  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-cache' });
+  res.writeHead(200, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'private, no-store',
+  });
   res.end(body);
 }
 
@@ -142,11 +200,54 @@ async function readRawFile(path: string | null | undefined): Promise<Buffer> {
   }
 }
 
+async function parseJsonBody(req: IncomingMessage, maxBytes = MAX_BATCH_BYTES): Promise<Record<string, unknown>> {
+  if (!isJsonContentType(req)) throw new HttpError(415, 'content type must be application/json');
+  const text = await readBody(req, maxBytes);
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, 'body is not valid JSON');
+  }
+  if (!json || typeof json !== 'object' || Array.isArray(json)) {
+    throw new HttpError(400, 'body must be a JSON object');
+  }
+  return json as Record<string, unknown>;
+}
+
 export function createHandler(options: Options) {
   const write = options.write ?? writeAtomic;
   const flush = options.flush ?? flushFile;
   const now = options.now ?? (() => new Date());
   const version = options.version ?? 'dev';
+  const authRequired = options.authRequired ?? false;
+  const dataDir = options.dataDir ?? dirname(options.file);
+  const backupDir = options.backupDir ?? join(dataDir, 'backups');
+  const backupKeep = options.backupKeep ?? 14;
+  const timeZone = options.timeZone ?? 'Europe/Zurich';
+  const clientIp = options.clientIp ?? getClientIp;
+
+  const ownsDb = !options.authDb;
+  const authDb = options.authDb ?? openAuthDb(join(dataDir, 'auth.db'), { backupDir, now });
+  const backupManager =
+    options.backupManager ??
+    new BackupManager({
+      authDb,
+      trainingFile: options.file,
+      readTrainingData: readData,
+      backupDir,
+      keep: backupKeep,
+      timeZone,
+      now,
+    });
+  const rateLimiter = new RateLimiter(() => now().getTime());
+
+  if (options.initSetupCode) {
+    void ensureSetupCode(dataDir, authDb, () => {}).catch((e) => {
+      console.error(`${new Date().toISOString()} ERROR failed to initialize setup code: ${(e as Error).message}`);
+    });
+  }
+
   let queue: Promise<unknown> = Promise.resolve();
   let active = 0;
   let idle: (() => void) | null = null;
@@ -159,17 +260,31 @@ export function createHandler(options: Options) {
     return run;
   }
 
-  function checkRequest(req: IncomingMessage) {
-    // A JSON content type forces a CORS preflight, which is never answered.
-    if (req.headers['content-type'] !== 'application/json') throw new HttpError(415, 'content type must be application/json');
-    if (req.headers['sec-fetch-site'] === 'cross-site') throw new HttpError(403, 'cross-site request');
-    const origin = req.headers.origin;
-    if (origin === 'null' || (options.origin !== null && origin !== options.origin)) throw new HttpError(403, 'origin not allowed');
+  function requireOrigin(req: IncomingMessage) {
+    if (!isOriginAllowed(req, options.origin)) throw new HttpError(403, 'origin not allowed', 'origin_not_allowed');
+  }
+
+  function currentSession(req: IncomingMessage) {
+    return resolveSession(req, authDb, now());
+  }
+
+  function requireSession(req: IncomingMessage) {
+    const session = currentSession(req);
+    if (!session) throw new HttpError(401, 'unauthorized', 'unauthorized');
+    return session;
+  }
+
+  function requireAccessIfEnabled(req: IncomingMessage) {
+    const session = currentSession(req);
+    if (authRequired && !session) throw new HttpError(401, 'unauthorized', 'unauthorized');
+    return session;
   }
 
   async function postRecords(req: IncomingMessage) {
-    checkRequest(req);
-    const text = await readBody(req);
+    requireOrigin(req);
+    requireAccessIfEnabled(req);
+    if (!isJsonContentType(req)) throw new HttpError(415, 'content type must be application/json');
+    const text = await readBody(req, MAX_BATCH_BYTES);
     let json: unknown;
     try {
       json = JSON.parse(text);
@@ -198,9 +313,199 @@ export function createHandler(options: Options) {
     });
   }
 
+  function getAuthSession(req: IncomingMessage) {
+    const session = currentSession(req);
+    const setupRequired = authDb.countUsers() === 0;
+    return {
+      status: 200,
+      body: {
+        authenticated: session !== null,
+        authRequired,
+        setupRequired,
+        username: session?.username ?? null,
+      },
+    };
+  }
+
+  async function postAuthSetup(req: IncomingMessage) {
+    requireOrigin(req);
+    const body = await parseJsonBody(req, 8 * 1024);
+    const ip = clientIp(req);
+    const limit = rateLimiter.consume(ip);
+    if (!limit.allowed) {
+      throw new HttpError(429, 'too many attempts', 'rate_limited', { 'Retry-After': String(limit.retryAfterSec) });
+    }
+    if (authDb.countUsers() > 0) {
+      throw new HttpError(409, 'account already exists', 'already_configured');
+    }
+
+    const code = typeof body.code === 'string' ? body.code : '';
+    const username = typeof body.username === 'string' ? body.username.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+
+    if (!USERNAME_RE.test(username)) {
+      throw new HttpError(400, 'invalid username', 'invalid_username');
+    }
+    if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
+      throw new HttpError(400, 'password too short', 'invalid_password');
+    }
+    const validCode = await verifySetupCode(dataDir, code);
+    if (!validCode) {
+      throw new HttpError(403, 'invalid setup code', 'invalid_setup_code');
+    }
+
+    const passwordHash = await hashPassword(password);
+    const token = newSessionToken();
+    const current = now();
+    const nowIso = current.toISOString();
+    const expiresIso = new Date(current.getTime() + SESSION_TTL_MS).toISOString();
+
+    const created = authDb.createFirstUserWithSession({
+      username,
+      passwordHash,
+      sessionId: hashToken(token),
+      nowIso,
+      expiresIso,
+    });
+    if (!created) {
+      throw new HttpError(409, 'account already exists', 'already_configured');
+    }
+
+    await deleteSetupCode(dataDir);
+    rateLimiter.reset(ip);
+    return {
+      status: 201,
+      headers: { 'Set-Cookie': buildSessionCookie(token, isHttpsRequest(req)) },
+      body: { authenticated: true, username },
+    };
+  }
+
+  async function postAuthLogin(req: IncomingMessage) {
+    requireOrigin(req);
+    const body = await parseJsonBody(req, 8 * 1024);
+    const username = typeof body.username === 'string' ? body.username.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const ip = clientIp(req);
+
+    // Rate-limit BEFORE running scrypt (concurrency-safe, per IP and per username).
+    const limit = rateLimiter.consume(ip, username || undefined);
+    if (!limit.allowed) {
+      throw new HttpError(429, 'too many attempts', 'rate_limited', { 'Retry-After': String(limit.retryAfterSec) });
+    }
+    if (!username || !password || password.length > MAX_PASSWORD_LENGTH) {
+      await verifyDummyPassword(password || 'invalid');
+      throw new HttpError(401, 'invalid credentials', 'invalid_credentials');
+    }
+
+    const user = authDb.findUserByUsername(username);
+    let valid = false;
+    if (user) {
+      valid = await verifyPassword(password, user.password_hash);
+    } else {
+      await verifyDummyPassword(password);
+    }
+
+    await options.onAfterVerifyPassword?.();
+
+    if (!user || !valid) {
+      throw new HttpError(401, 'invalid credentials', 'invalid_credentials');
+    }
+
+    const token = newSessionToken();
+    const current = now();
+    const nowIso = current.toISOString();
+    const expiresIso = new Date(current.getTime() + SESSION_TTL_MS).toISOString();
+    const issued = authDb.createSessionIfHashMatches({
+      userId: user.id,
+      expectedHash: user.password_hash,
+      sessionId: hashToken(token),
+      nowIso,
+      expiresIso,
+    });
+    if (!issued) {
+      throw new HttpError(401, 'invalid credentials', 'invalid_credentials');
+    }
+
+    rateLimiter.reset(ip, user.username);
+    return {
+      status: 200,
+      headers: { 'Set-Cookie': buildSessionCookie(token, isHttpsRequest(req)) },
+      body: { authenticated: true, username: user.username },
+    };
+  }
+
+  function postAuthLogout(req: IncomingMessage) {
+    requireOrigin(req);
+    const session = requireSession(req);
+    authDb.deleteSession(session.id);
+    return {
+      status: 200,
+      headers: {
+        'Set-Cookie': buildClearSessionCookie(isHttpsRequest(req)),
+        'Clear-Site-Data': '"cache"',
+      },
+      body: { ok: true },
+    };
+  }
+
+  async function postAuthPassword(req: IncomingMessage) {
+    requireOrigin(req);
+    const session = requireSession(req);
+    const body = await parseJsonBody(req, 8 * 1024);
+    const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+    const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+
+    if (newPassword.length < MIN_PASSWORD_LENGTH || newPassword.length > MAX_PASSWORD_LENGTH) {
+      throw new HttpError(400, 'password too short', 'invalid_password');
+    }
+    const user = authDb.findUserById(session.user_id);
+    if (!user) throw new HttpError(401, 'unauthorized', 'unauthorized');
+
+    const valid = await verifyPassword(currentPassword, user.password_hash);
+    if (!valid) throw new HttpError(401, 'current password incorrect', 'invalid_password');
+
+    const newHash = await hashPassword(newPassword);
+    await options.onAfterVerifyPassword?.();
+
+    const outcome = authDb.changePasswordIfHashMatches({
+      userId: user.id,
+      sessionId: session.id,
+      expectedHash: user.password_hash,
+      newHash,
+      nowIso: now().toISOString(),
+    });
+    if (outcome === 'session_missing') throw new HttpError(401, 'unauthorized', 'unauthorized');
+    if (outcome === 'mismatch') throw new HttpError(409, 'password changed concurrently', 'password_changed');
+    return { status: 200, body: { ok: true } };
+  }
+
+  function deleteOtherSessions(req: IncomingMessage) {
+    requireOrigin(req);
+    const session = requireSession(req);
+    const revoked = authDb.deleteOtherSessions(session.user_id, session.id);
+    return { status: 200, body: { ok: true, revoked } };
+  }
+
+  function internalAuthCheck(req: IncomingMessage) {
+    // Only browser sessions are accepted here (never Authorization: Bearer API keys).
+    if (req.headers.authorization) {
+      return { status: 401, body: { error: 'session_required' } };
+    }
+    if (!authRequired) return { status: 200, body: { ok: true } };
+    const session = currentSession(req);
+    if (!session) return { status: 401, body: { error: 'unauthorized' } };
+    return { status: 200, body: { ok: true, username: session.username } };
+  }
+
+  function getBackupStatus(req: IncomingMessage) {
+    requireAccessIfEnabled(req);
+    return { status: 200, body: backupManager.getStatus() };
+  }
+
   async function health() {
     try {
       await readData(options.file);
+      authDb.ping();
       return { status: 200, body: { status: 'ok', version } };
     } catch (e) {
       return { status: 503, body: { status: 'unhealthy', version, error: (e as Error).message } };
@@ -230,36 +535,79 @@ export function createHandler(options: Options) {
   }
 
   /**
-   * For a graceful shutdown: refuses new requests and resolves once every
-   * running request has written its data and sent its answer.
+   * For a graceful shutdown: refuses new requests, stops the backup timer,
+   * resolves once every running request has written its data and sent its
+   * answer, and closes the auth database if owned by this handler.
    */
   handle.drain = async (): Promise<void> => {
     stopping = true;
+    backupManager.stop();
     while (active > 0) await new Promise<void>((resolve) => (idle = resolve));
     await queue;
+    if (ownsDb) authDb.close();
   };
+
+  handle.authDb = authDb;
+  handle.backupManager = backupManager;
 
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = new URL(req.url ?? '/', 'http://localhost').pathname;
     try {
       if (path === '/data/trainingsdaten.json' || path === '/data/gewichtsdaten.json') {
         if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
+        requireAccessIfEnabled(req);
         const target = path === '/data/trainingsdaten.json' ? options.file : options.weightFile;
         sendFileJson(res, await readRawFile(target));
         return;
       }
-      let result: { status: number; body: unknown };
-      if (path === '/api/health' && req.method === 'GET') result = await health();
-      else if (path === '/api/records' && req.method === 'POST') result = await postRecords(req);
-      else if (path === '/api/health' || path === '/api/records') throw new HttpError(405, 'method not allowed');
-      else throw new HttpError(404, 'not found');
+
+      let result: { status: number; body: unknown; headers?: Record<string, string | string[]> };
+      if (path === '/api/health') {
+        if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
+        result = await health();
+      } else if (path === '/api/records' || path === '/api/v1/records') {
+        if (req.method !== 'POST') throw new HttpError(405, 'method not allowed');
+        result = await postRecords(req);
+      } else if (path === '/api/v1/auth/session') {
+        if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
+        result = getAuthSession(req);
+      } else if (path === '/api/v1/auth/setup') {
+        if (req.method !== 'POST') throw new HttpError(405, 'method not allowed');
+        result = await postAuthSetup(req);
+      } else if (path === '/api/v1/auth/login') {
+        if (req.method !== 'POST') throw new HttpError(405, 'method not allowed');
+        result = await postAuthLogin(req);
+      } else if (path === '/api/v1/auth/logout') {
+        if (req.method !== 'POST') throw new HttpError(405, 'method not allowed');
+        result = postAuthLogout(req);
+      } else if (path === '/api/v1/auth/password') {
+        if (req.method !== 'POST') throw new HttpError(405, 'method not allowed');
+        result = await postAuthPassword(req);
+      } else if (path === '/api/v1/auth/sessions/others') {
+        if (req.method !== 'DELETE') throw new HttpError(405, 'method not allowed');
+        result = deleteOtherSessions(req);
+      } else if (path === '/api/v1/backup/status') {
+        if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
+        result = getBackupStatus(req);
+      } else if (path === '/api/internal/auth-check') {
+        if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
+        result = internalAuthCheck(req);
+      } else {
+        throw new HttpError(404, 'not found');
+      }
+
       if (result.status === 503) console.error(`Unhealthy: ${(result.body as { error: string }).error}`);
-      sendJson(res, result.status, result.body);
+      sendJson(res, result.status, result.body, result.headers);
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 500;
       if (status >= 500) console.error(e);
+      const headers = e instanceof HttpError && e.headers ? e.headers : {};
       // Nothing was written, so nothing is acknowledged: the client sends the batch again.
-      sendJson(res, status, { error: e instanceof HttpError ? e.message : 'write failed' });
+      const payload =
+        e instanceof HttpError
+          ? { error: e.message, ...(e.code !== e.message && { code: e.code }) }
+          : { error: 'write failed' };
+      sendJson(res, status, payload, headers);
     }
   }
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Docker smoke test: builds the three images, starts them with full container
 # hardening (non-root web on 8080, read-only rootfs, cap_drop ALL,
-# no-new-privileges), waits for every container to become healthy and checks
-# responses through Caddy. Also checks the legacy default port 80 startup of
-# the web image so rolling updates work before Compose switches to 8080.
+# no-new-privileges), tests both AUTH_REQUIRED=false (1.4.0 default) and
+# AUTH_REQUIRED=true (login wall, Caddy forward_auth on /withings/*, persistence
+# of auth.db + backups across log container restarts), plus legacy port 80 startup.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -71,6 +71,18 @@ expect_status() {
 	exit 1
 }
 
+start_log() {
+	local auth_required="$1"
+	docker rm -f "$LOG" >/dev/null 2>&1 || true
+	docker run -d --name "$LOG" --network "$PREFIX" --network-alias log \
+		--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+		-e APP_URL=http://127.0.0.1:8080 -e DATA_DIR=/data -e WEIGHT_DIR=/weight \
+		-e BACKUP_DIR=/data/backups -e BACKUP_KEEP=14 -e TZ=Europe/Zurich \
+		-e AUTH_REQUIRED="$auth_required" \
+		-v "$DATA:/data" -v "$WEIGHT:/weight:ro" "$LOG:test" >/dev/null
+	wait_healthy "$LOG"
+}
+
 docker build -t "$WEB:test" .
 docker build -t "$LOG:test" -f log/Dockerfile .
 docker build -t "$WITHINGS:test" -f withings/Dockerfile .
@@ -78,13 +90,12 @@ docker build -t "$WITHINGS:test" -f withings/Dockerfile .
 remove_containers
 cp sample-data/trainingsdaten.json "$DATA/"
 cp sample-data/gewichtsdaten.json "$WEIGHT/"
-chmod 755 "$DATA" "$WEIGHT" # the services run as uid 1000
+chmod 777 "$DATA"
+chmod 755 "$WEIGHT"
 docker network create --internal "$PREFIX" >/dev/null
 
-docker run -d --name "$LOG" --network "$PREFIX" --network-alias log \
-	--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
-	-e APP_URL=https://fitness.example.com -e DATA_DIR=/data -e WEIGHT_DIR=/weight \
-	-v "$DATA:/data" -v "$WEIGHT:/weight:ro" "$LOG:test" >/dev/null
+# 1. Default mode (AUTH_REQUIRED=false)
+start_log "false"
 
 docker run -d --name "$WITHINGS" --network "$PREFIX" --network-alias withings \
 	--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
@@ -94,11 +105,10 @@ docker run -d --name "$WITHINGS" --network "$PREFIX" --network-alias withings \
 
 docker run -d --name "$WEB" --network "$PREFIX" \
 	--user 1000:1000 -e CADDY_PORT=8080 \
-	--read-only --tmpfs /tmp --tmpfs /config --tmpfs /data \
+	--read-only --tmpfs /tmp --tmpfs /config:uid=1000,gid=1000 --tmpfs /data:uid=1000,gid=1000 \
 	--cap-drop ALL --security-opt no-new-privileges:true \
 	"$WEB:test" >/dev/null
 
-wait_healthy "$LOG"
 wait_healthy "$WITHINGS"
 wait_healthy "$WEB"
 
@@ -110,12 +120,84 @@ if [[ "$health_body" != *"\"status\":\"ok\""* || "$health_body" != *"\"version\"
 	exit 1
 fi
 echo "ok: /api/health returns status ok and version $VERSION without revision"
+expect "$WEB" 8080 /api/v1/auth/session '"authRequired":false'
+expect "$WEB" 8080 /api/v1/backup/status '"ok":true'
 expect "$WEB" 8080 /data/trainingsdaten.json '"schema_version"'
 expect "$WEB" 8080 /data/gewichtsdaten.json '"measurements"'
 expect_status "$WEB" 8080 /api/internal/auth-check 404
 expect "$WEB" 8080 /withings/ 'Nicht verbunden.'
 
-# Legacy compatibility mode: web started without CADDY_PORT (default :80) as on old Compose files.
+# Verify setup-code was created and never leaked into container logs.
+if [[ ! -f "$DATA/setup-code" ]]; then
+	echo "FAIL: setup-code not created in DATA_DIR" >&2
+	exit 1
+fi
+SETUP_CODE="$(tr -d '\r\n' <"$DATA/setup-code")"
+if docker logs "$LOG" 2>&1 | grep -Fq "$SETUP_CODE"; then
+	echo "FAIL: setup-code leaked into log output!" >&2
+	exit 1
+fi
+echo "ok: setup-code created and never logged"
+
+# 2. Protected mode (AUTH_REQUIRED=true): data, backup and /withings/* via Caddy forward_auth return 401.
+start_log "true"
+
+expect "$WEB" 8080 /api/health "\"version\":\"$VERSION\""
+expect "$WEB" 8080 /api/v1/auth/session '"authRequired":true'
+expect_status "$WEB" 8080 /api/internal/auth-check 404
+expect_status "$WEB" 8080 /data/trainingsdaten.json 401
+expect_status "$WEB" 8080 /data/gewichtsdaten.json 401
+expect_status "$WEB" 8080 /api/v1/backup/status 401
+expect_status "$WEB" 8080 /withings/ 401
+
+# Run setup through Caddy, verify authenticated access to /data/*, /api/v1/backup/status and /withings/*,
+# then restart log container and prove auth.db + session + backups survive restart.
+COOKIE="$(docker exec -e SETUP_CODE="$SETUP_CODE" "$LOG" node -e '
+(async () => {
+  const res = await fetch("http://fitness-dash-smoke-web:8080/api/v1/auth/setup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:8080" },
+    body: JSON.stringify({ code: process.env.SETUP_CODE, username: "smoke", password: "smoke-password-1234" }),
+  });
+  if (res.status !== 201) { console.error("setup failed", res.status, await res.text()); process.exit(1); }
+  const setCookie = res.headers.get("set-cookie") || "";
+  const m = /fitness_dash_session=([^;]+)/.exec(setCookie);
+  if (!m) { console.error("no session cookie"); process.exit(1); }
+  process.stdout.write("fitness_dash_session=" + m[1]);
+})();
+')"
+echo "ok: setup through Caddy issued session cookie"
+
+if [[ -f "$DATA/setup-code" ]]; then
+	echo "FAIL: setup-code was not deleted after setup" >&2
+	exit 1
+fi
+echo "ok: setup-code deleted after setup"
+
+# Restart log container and verify session, data, backup and /withings/* through Caddy forward_auth still work.
+start_log "true"
+
+docker exec -e COOKIE="$COOKIE" "$LOG" node -e '
+(async () => {
+  const h = { Cookie: process.env.COOKIE };
+  for (const [path, needle] of [
+    ["/data/trainingsdaten.json", "schema_version"],
+    ["/data/gewichtsdaten.json", "measurements"],
+    ["/api/v1/backup/status", "\"ok\":true"],
+    ["/withings/", "Nicht verbunden."],
+  ]) {
+    const res = await fetch("http://fitness-dash-smoke-web:8080" + path, { headers: h });
+    const text = await res.text();
+    if (res.status !== 200 || !text.includes(needle)) {
+      console.error("FAIL after restart", path, res.status, text.slice(0, 200));
+      process.exit(1);
+    }
+  }
+})();
+'
+echo "ok: auth.db, session, backups and Caddy forward_auth (/withings/*) survived restart"
+
+# 3. Legacy compatibility mode: web started without CADDY_PORT (default :80) as on old Compose files.
 docker run -d --name "$WEB_LEGACY" --network "$PREFIX" \
 	--read-only --tmpfs /config --tmpfs /data \
 	"$WEB:test" >/dev/null

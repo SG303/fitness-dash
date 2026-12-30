@@ -12,14 +12,17 @@
     SunMoon,
   } from '@lucide/svelte';
   import pkg from '../package.json';
+  import { auth, closePrompt, fetchBackupStatus, fetchSession, markExpired, openPrompt } from './lib/auth.svelte';
   import { todayIn } from './lib/dates';
-  import { HttpStatusError, checkHealth, device, exportText, init, record, refresh, sync, watch } from './lib/device.svelte';
+  import { HttpStatusError, checkHealth, clearLocalData, device, exportText, init, record, refresh, sync, watch } from './lib/device.svelte';
   import { formatTimestamp } from './lib/format';
   import { i18n } from './lib/i18n';
   import { DataError, buildModel, buildWeight, nameOf, parseData, parseWeightData, type Model, type WeightModel } from './lib/model';
   import { applyTheme, loadTheme, onSystemChange, onThemeChange, saveTheme, type Theme } from './lib/theme';
   import { isStale, startWorkout, storeDerivedPlans } from './lib/training';
   import type { RawData } from './lib/types';
+  import AuthForm from './components/AuthForm.svelte';
+  import AuthSheet from './components/AuthSheet.svelte';
   import DataTools from './components/DataTools.svelte';
   import DeviceAlerts from './components/DeviceAlerts.svelte';
   import Logo from './components/Logo.svelte';
@@ -94,6 +97,9 @@
     }
     if (next !== 'home') editingWorkout = false;
     page = next;
+    if (next !== 'more' && model === null && !loading && !(auth.authRequired && !auth.authenticated)) {
+      void load();
+    }
     await tick();
     window.scrollTo(0, next === 'home' ? homeScroll : 0);
     document.querySelector<HTMLElement>(FOCUS[next])?.focus({ preventScroll: true });
@@ -123,7 +129,8 @@
   const hasWeight = $derived((weight?.days.length ?? 0) > 0);
   const canLog = $derived(device.logging && !device.storeError && data !== null);
   const stale = $derived(device.draft !== null && !staleDismissed && isStale(device.draft, new Date()));
-  const focusMode = $derived(page === 'training' || editingWorkout);
+  const locked = $derived(auth.loaded && auth.authRequired && !auth.authenticated && model === null);
+  const focusMode = $derived(page === 'training' || editingWorkout || locked);
   const startAction = $derived(
     device.draft
       ? { label: t.start.continuePlan(device.draft.session.plan ?? ''), onclick: () => open(TRAINING_HASH) }
@@ -197,7 +204,11 @@
   /** The weight is optional and independent: its errors never touch the training view. */
   async function loadWeight() {
     try {
-      const response = await fetch(WEIGHT_URL, { cache: 'no-cache', signal: AbortSignal.timeout(TIMEOUT_MS) });
+      const response = await fetch(WEIGHT_URL, { cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (response.status === 401) {
+        markExpired(false);
+        return;
+      }
       if (response.status === 404) {
         // The Withings service is not set up (or no longer): hide the weight.
         weight = null;
@@ -216,14 +227,25 @@
 
   async function load() {
     loading = true;
-    void loadWeight();
     try {
       await checkHealth();
+      const session = await fetchSession();
+      if (session && session.authRequired && !session.authenticated) {
+        error = null;
+        if (model !== null) markExpired(false);
+        return;
+      }
+      void loadWeight();
+      void fetchBackupStatus();
       await refresh();
       error = null;
       void sync();
     } catch (e) {
-      if (e instanceof HttpStatusError && e.status === 404) {
+      if (e instanceof HttpStatusError && e.status === 401) {
+        // Background refresh never pops a modal overlay over the current view.
+        error = null;
+        markExpired(false);
+      } else if (e instanceof HttpStatusError && e.status === 404) {
         error = i18n.t.errors.dataNotFound;
       } else if (e instanceof SyntaxError) {
         error = i18n.t.errors.invalidJson;
@@ -236,6 +258,29 @@
       }
     } finally {
       loading = false;
+    }
+  }
+
+  function handleSignedIn() {
+    void sync();
+    void load();
+  }
+
+  async function handleLoggedOut() {
+    await clearLocalData();
+    writeCache(CACHE_KEY, null);
+    writeCache(WEIGHT_CACHE_KEY, null);
+    model = null;
+    data = null;
+    weight = null;
+    lastBody = '';
+    lastToday = '';
+    lastWeightBody = '';
+    lastWeightToday = '';
+    error = null;
+    if (auth.authRequired) {
+      history.replaceState(null, '', location.pathname + location.search);
+      page = 'home';
     }
   }
 
@@ -356,90 +401,128 @@
   {/if}
 
   <main id="inhalt" tabindex="-1" class={['page', loading && model && 'stale']}>
-    {#if page !== 'training'}
-      <div class={['topbar', page !== 'home' && device.outbox.length === 0 && 'mobile-brand-only']}>
-        {#if page === 'home'}
-          <span class="brand mobile-only">
-            <Logo size={26} />
-            <span>{t.appName}</span>
-          </span>
-        {/if}
-        {#if device.outbox.length > 0}
-          <button type="button" class="unsent" onclick={() => sync()} title={device.sendError ?? t.common.sendNow}>
-            {device.syncing ? t.common.sending : t.common.unsent(device.outbox.length)}
-          </button>
-        {/if}
-      </div>
-    {/if}
-
-    <DeviceAlerts onexport={download} />
-    {#if stale && device.draft && data}
-      <StalePrompt draft={device.draft} timeZone={data.timezone} ondismiss={() => (staleDismissed = true)} />
-    {/if}
-
-    {#if page === 'more'}
-      <MorePage
-        version={VERSION}
-        updatedAt={model?.updatedAt ?? null}
-        timeZone={model?.timeZone ?? null}
-        {loading}
-        {hasWeight}
-        onreload={load}
-        onexport={download}
-      />
-    {:else if page === 'weight' && weight}
-      <WeightPage {weight} workoutDates={model ? model.workouts.map((w) => w.date) : null} />
-    {:else if page === 'training' && device.draft && data && model}
-      <TrainingPage draft={device.draft} {data} {model} onclose={goHome} />
-    {:else if page === 'plans' && canLog && data && model}
-      <PlanEditor {data} {model} />
-    {:else if model && data}
-      {#if error}
-        <p class="banner" role="status">{t.start.staleBanner(error)}</p>
-      {/if}
-      {#if startFailed}
-        <p class="banner" role="alert">{startFailed}</p>
-      {/if}
-
-      {#if page === 'map'}
-        <MuscleMap {model} />
-      {:else}
-        {#if page === 'training'}
-          <p class="banner" role="status">{t.start.noTrainingRunning}</p>
-        {/if}
-        <StartPage
-          {model}
-          {data}
-          {weight}
-          {canLog}
-          action={startAction}
-          mapHref={MAP_HASH}
-          weightHref={WEIGHT_HASH}
-          oneditChange={(open) => (editingWorkout = open)}
+    {#if locked}
+      <section class="lock" aria-labelledby="lock-title">
+        <span class="brand">
+          <Logo size={28} />
+          <span>{t.appName}</span>
+        </span>
+        <h1 id="lock-title" class="lock-title">
+          {auth.setupRequired ? t.auth.setupTitle : t.auth.loginTitle}
+        </h1>
+        <AuthForm
+          mode={auth.setupRequired ? 'setup' : 'login'}
+          note={auth.setupRequired ? t.auth.setupNote : t.auth.loginNote}
+          onsuccess={handleSignedIn}
+          idPrefix="lock"
         />
-      {/if}
-
-      <footer class="footer">
-        <p>{t.start.updatedAt(formatTimestamp(model.updatedAt, model.timeZone))}</p>
-        <button type="button" class="reload" onclick={load} disabled={loading}>
-          {loading ? t.common.loading : t.common.reload}
-        </button>
-      </footer>
-    {:else if error}
-      <section class="failure" role="alert">
-        <h1 class="failure-title">{t.start.noDataTitle}</h1>
-        <p>{error}</p>
-        <button type="button" class="reload" onclick={load} disabled={loading}>{t.common.retry}</button>
-        {#if hasWeight}
-          <a class="nav-link" href={WEIGHT_HASH}>{t.start.viewWeight}</a>
-        {/if}
         {#if device.hasLocalData}
           <DataTools onexport={download} />
         {/if}
       </section>
+    {:else}
+      {#if page !== 'training'}
+        <div class={['topbar', page !== 'home' && device.outbox.length === 0 && 'mobile-brand-only']}>
+          {#if page === 'home'}
+            <span class="brand mobile-only">
+              <Logo size={26} />
+              <span>{t.appName}</span>
+            </span>
+          {/if}
+          {#if device.outbox.length > 0 && !auth.expired}
+            <button type="button" class="unsent" onclick={() => sync()} title={device.sendError ?? t.common.sendNow}>
+              {device.syncing ? t.common.sending : t.common.unsent(device.outbox.length)}
+            </button>
+          {/if}
+        </div>
+      {/if}
+
+      {#if auth.expired && page !== 'training'}
+        <div class="expired-banner" role="status">
+          <span>{t.auth.pageExpiredBar(device.outbox.length)}</span>
+          <button type="button" class="reload" onclick={() => openPrompt()}>{t.auth.loginBtn}</button>
+        </div>
+      {/if}
+
+      <DeviceAlerts onexport={download} />
+      {#if stale && device.draft && data}
+        <StalePrompt draft={device.draft} timeZone={data.timezone} ondismiss={() => (staleDismissed = true)} />
+      {/if}
+
+      {#if page === 'more'}
+        <MorePage
+          version={VERSION}
+          updatedAt={model?.updatedAt ?? null}
+          timeZone={model?.timeZone ?? null}
+          {loading}
+          {hasWeight}
+          onreload={load}
+          onexport={download}
+          onsignedIn={handleSignedIn}
+          onsignedOut={handleLoggedOut}
+        />
+      {:else if page === 'weight' && weight}
+        <WeightPage {weight} workoutDates={model ? model.workouts.map((w) => w.date) : null} />
+      {:else if page === 'training' && device.draft && data && model}
+        <TrainingPage draft={device.draft} {data} {model} onclose={goHome} />
+      {:else if page === 'plans' && canLog && data && model}
+        <PlanEditor {data} {model} />
+      {:else if model && data}
+        {#if error}
+          <p class="banner" role="status">{t.start.staleBanner(error)}</p>
+        {/if}
+        {#if startFailed}
+          <p class="banner" role="alert">{startFailed}</p>
+        {/if}
+
+        {#if page === 'map'}
+          <MuscleMap {model} />
+        {:else}
+          {#if page === 'training'}
+            <p class="banner" role="status">{t.start.noTrainingRunning}</p>
+          {/if}
+          <StartPage
+            {model}
+            {data}
+            {weight}
+            {canLog}
+            action={startAction}
+            mapHref={MAP_HASH}
+            weightHref={WEIGHT_HASH}
+            oneditChange={(open) => (editingWorkout = open)}
+          />
+        {/if}
+
+        <footer class="footer">
+          <p>{t.start.updatedAt(formatTimestamp(model.updatedAt, model.timeZone))}</p>
+          <button type="button" class="reload" onclick={load} disabled={loading}>
+            {loading ? t.common.loading : t.common.reload}
+          </button>
+        </footer>
+      {:else if error}
+        <section class="failure" role="alert">
+          <h1 class="failure-title">{t.start.noDataTitle}</h1>
+          <p>{error}</p>
+          <button type="button" class="reload" onclick={load} disabled={loading}>{t.common.retry}</button>
+          {#if hasWeight}
+            <a class="nav-link" href={WEIGHT_HASH}>{t.start.viewWeight}</a>
+          {/if}
+          {#if device.hasLocalData}
+            <DataTools onexport={download} />
+          {/if}
+        </section>
+      {/if}
     {/if}
   </main>
 </div>
+
+{#if auth.promptOpen}
+  <AuthSheet
+    canDismiss={model !== null || device.draft !== null || !auth.authRequired}
+    onclose={closePrompt}
+    onsuccess={handleSignedIn}
+  />
+{/if}
 
 {#if !focusMode}
   <nav class="tabs" aria-label={t.nav.label}>
@@ -527,6 +610,35 @@
     background: var(--surface);
     color: var(--soft);
     font-size: var(--text-s);
+  }
+
+  .expired-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin: 0.75rem 0 1.25rem;
+    padding: 0.75rem 1rem;
+    border-left: 3px solid var(--warn);
+    border-radius: 0 var(--radius-s) var(--radius-s) 0;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: var(--text-s);
+  }
+
+  .lock {
+    margin: 8vh auto 0;
+    max-width: 24rem;
+    display: grid;
+    gap: 1.25rem;
+  }
+
+  .lock-title {
+    font-size: var(--text-h1);
+    font-weight: 600;
+    letter-spacing: var(--tracking-heading);
+    line-height: 1.15;
   }
 
   .footer {

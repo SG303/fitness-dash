@@ -387,6 +387,84 @@ export const en: Texts = {
     statusTitle: 'Data snapshot',
     statusAt: (ts: string) => `Last updated: ${ts}`,
     statusNone: 'No data snapshot loaded yet.',
+    accountTitle: 'Account',
+    backupsTitle: 'Backups',
+    backupsOk: (ts: string, count: number, keep: number) =>
+      `Last backup: ${ts} · ${count} of ${keep} snapshots kept.`,
+    backupsNone: 'No backup created yet.',
+    backupsFailed: (reason: string) => `Last backup failed (${reason}). Existing backups were kept.`,
+    backupsCount: (count: number, keep: number) => `${count} of ${keep} snapshots kept.`,
+  },
+
+  auth: {
+    setupTitle: 'Set up account',
+    setupNote: 'Create your account using the one-time code from the setup-code file in the server data directory.',
+    setupOptionalNote: 'Sign-in is still optional for now. You can set up your account ahead of time.',
+    loginTitle: 'Sign in',
+    loginNote: 'Sign in with your username and password.',
+    loginOptionalNote: 'Sign-in is still optional for now. You can sign in below.',
+    expiredTitle: 'Session expired',
+    expiredNote: 'Sign in again. All local data and unsent records stay safe on this device.',
+    codeLabel: 'One-time code',
+    usernameLabel: 'Username',
+    passwordLabel: 'Password',
+    passwordRepeatLabel: 'Repeat password',
+    passwordHint: 'At least 10 characters.',
+    currentPasswordLabel: 'Current password',
+    newPasswordLabel: 'New password',
+    newPasswordRepeatLabel: 'Repeat new password',
+    setupBtn: 'Create account',
+    settingUpBtn: 'Creating …',
+    loginBtn: 'Sign in',
+    loggingInBtn: 'Signing in …',
+    laterBtn: 'Later',
+    signedInAs: (username: string) => `Signed in as ${username}.`,
+    optionalStatus: 'Sign-in is currently still optional.',
+    requiredStatus: 'Sign-in is required.',
+    changePasswordTitle: 'Change password',
+    changePasswordBtn: 'Change password',
+    savingPasswordBtn: 'Saving …',
+    passwordChanged: 'Password changed. All other devices were signed out.',
+    revokeOthersBtn: 'Sign out other devices',
+    revokingOthersBtn: 'Signing out …',
+    revokedOthers: (n: number) =>
+      n === 0
+        ? 'No other devices signed in.'
+        : n === 1
+          ? 'Signed out 1 other device.'
+          : `Signed out ${n} other devices.`,
+    logoutBtn: 'Sign out',
+    loggingOutBtn: 'Signing out …',
+    logoutWarnTitle: 'Unsent data on this device',
+    logoutWarnBody: (unsent: number, hasDraft: boolean) => {
+      const parts: string[] = [];
+      if (unsent > 0) parts.push(unsent === 1 ? '1 unsent record' : `${unsent} unsent records`);
+      if (hasDraft) parts.push('an open workout');
+      return `${parts.join(' and ')} still waiting on this device. Signing out clears local data from this device. Export a copy first.`;
+    },
+    logoutForceBtn: 'Sign out anyway',
+    gymExpiredBar: (unsent: number) =>
+      unsent > 0
+        ? `Session expired · ${unsent === 1 ? '1 record waiting' : `${unsent} records waiting`} safely on this device`
+        : 'Session expired · You can keep logging locally',
+    pageExpiredBar: (unsent: number) =>
+      unsent > 0
+        ? `Session expired · ${unsent === 1 ? '1 record waiting' : `${unsent} records waiting`} to sync.`
+        : 'Session expired. Sign in to sync with the server again.',
+    errors: {
+      invalid_credentials: 'Username or password is incorrect.',
+      invalid_setup_code: 'Invalid one-time code. Check setup-code on the server.',
+      already_configured: 'An account already exists. Sign in instead.',
+      invalid_username: 'Invalid username (letters, digits, . _ @ -).',
+      invalid_password: 'Invalid password or too short (at least 10 characters).',
+      password_mismatch: 'Passwords do not match.',
+      password_changed: 'Password was changed concurrently. Please try again.',
+      rate_limited: (sec: number | null) =>
+        sec ? `Too many attempts. Wait ${sec} seconds.` : 'Too many attempts. Wait one minute.',
+      unauthorized: 'Session expired. Please sign in again.',
+      network: 'Cannot reach the server.',
+      generic: 'Action failed. Please try again.',
+    },
   },
 
   alerts: {
