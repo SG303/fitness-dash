@@ -2,7 +2,7 @@
 <h1 align="center">fitness-dash</h1>
 <p align="center"><b>A small, mobile-first dashboard for a personal gym log</b></p>
 
-![fitness-dash training calendar (sample data)](assets/screenshot.png)
+![fitness-dash start page with the weekly streak, the next workout and the overview rows (sample data)](assets/screenshot.png)
 
 <p align="center"><sub>The user interface is available in German (de-CH) and English, switchable per device under Settings.</sub></p>
 
@@ -25,7 +25,7 @@ A small, mobile-first dashboard for a personal gym log. It reads
 came from a Hermes agent and is taken over unchanged), and shows:
 
 - a calendar of training days for the last 12 months, with the details of each workout,
-- the duration of each workout, if Hermes knows it,
+- the duration of each workout, if its start and end are known,
 - workouts this month, weeks in a row with two workouts, volume this week, and
   the average duration of the last eight workouts with a known duration,
 - the next workout (the plans rotate in alphabetical order: A, B, C, A …) with
@@ -74,8 +74,9 @@ is missing or broken. All three containers run non-root (`uid 1000`) with
 (the web image runs as `USER 1000:1000` on internal port `8080`).
 
 `APP_URL` (or `APP_ORIGIN`) is the exact origin the app is opened from (for
-example `https://fitness.example.com`); the log service refuses records from
-any other origin and does not start without it.
+example `https://fitness.example.com`); the log service does not start without
+it and refuses changes from a browser origin that matches neither it nor the
+host of the request.
 
 The dashboard listens on all interfaces on `PORT` (default 8090). Built-in
 login is enabled by default (`AUTH_REQUIRED=true`): all data, write, backup and
@@ -224,31 +225,31 @@ itself with a service worker, so it also opens without a connection. The colour 
 Logging switches on once the app has reached the log service on this
 address; on a deployment without it, the app only reads.
 
-- "Training starten" on the start page starts the next plan. The workout is
-  its own page (`#training`): every exercise shows the values from last time,
-  "Erledigt" takes them, "Anpassen" changes them for all sets or per set,
-  "Auslassen" logs a skip. Exercises can be done in any order, and an extra
+- "Start workout A" (or B, C …) on the start page starts the next plan. The
+  workout is its own page (`#training`): every exercise shows the values from last time,
+  "Done" takes them, "Adjust" changes them for all sets or per set,
+  "Skip" logs a skip. Exercises can be done in any order, and an extra
   exercise can be added for this workout only; the plan stays as it is.
 - Every step is saved on the phone first and then sent. Without signal the
   records wait; the start page shows how many are not sent yet, and they go
   out when the connection is back (while the app is open).
-- "Training beenden" ends the workout. A workout open for more than four
+- "End workout" ends the workout. A workout open for more than four
   hours asks on the next open whether to end it, at the time of the last
   logged exercise.
-- In the day view, "Bearbeiten" corrects an exercise, sets start and end, or
+- In the day view, "Edit" corrects an exercise, sets start and end, or
   retracts a workout logged by mistake. Nothing is deleted: a correction is a
   new entry that replaces the old one.
-- "Pläne" (`#plaene`) adds, removes, reorders and renames exercises, sets the
+- "Plans" (`#plaene`) adds, removes, reorders and renames exercises, sets the
   number of sets, and adds or removes plans. A new exercise is measured in
   reps and weight, reps only or time; this cannot change later. Until it is
   added to `EXERCISE_MUSCLES`, the muscle map lists it as not assigned.
-- "Exportieren" under "Mehr" (`#mehr`, "Einstellungen" on PC) saves a valid
+- "Export" under "More" (`#mehr`, "Settings" on PC) saves a valid
   `trainingsdaten.json` with everything the phone knows; records the server
   refused and an open workout go into a `device_backup` section, which
-  "Importieren" restores on a phone. The export is an archive and a way back
+  "Import" restores on a phone. The export is an archive and a way back
   onto a phone; restore the server from the host backups instead.
 - Warnings that need attention stay visible: records the server refused,
-  "Server zurückgesetzt" (the server has an older file than the phone, for
+  "Server restored" (the server has an older file than the phone, for
   example after a restore; the app offers to send what is missing), and
   storage the browser may clear (install the app to keep it).
 
@@ -284,13 +285,14 @@ volume.
 The trend uses the first measurement of each day and smooths it with a
 half-life of seven days, weighted by the time between measurements; after more
 than four weeks without a measurement it starts anew. Weeks before the first
-workout Hermes logged have no workout count.
+logged workout have no workout count.
 
 ## Develop
 
 ```sh
 npm ci
 npm run dev             # http://<host>:5173 with a temp copy of sample-data/trainingsdaten.json
+AUTH_REQUIRED=false npm run dev     # without login
 DATA_DIR=/path/to/dir npm run dev   # with real data
 WEIGHT_DIR=/path/to/dir npm run dev # with a real gewichtsdaten.json
 npm test && npm run lint && npm run typecheck && npm run build
@@ -302,7 +304,9 @@ npm run test:e2e        # end-to-end tests against the built app
 `sample-data/` holds fictional data in the same format, for training and weight.
 The dev server answers `/api/*` with the log service's handler against a
 temporary copy of the training file, so logged records show up on reload and
-the original stays untouched.
+the original stays untouched. It requires a login like the container: its
+one-time setup code is in `fitness-dash-*/setup-code` in the system temp
+directory, and the account lasts until the dev server stops.
 
 ## Data format
 
@@ -341,7 +345,7 @@ table `EXERCISE_MUSCLES` at the top of `src/lib/model.ts`, keyed by
 muscle and 0.5 for a secondary one; sets reported per side count once; skipped
 entries do not count. The period is the last 4, 8 or 12 × 7 days up to today.
 
-When Hermes logs an exercise that is not in the table, the muscle map names it
+When a logged exercise is not in the table, the muscle map names it
 as not assigned and leaves it out of the numbers. Add a line to the table to
 include it.
 
