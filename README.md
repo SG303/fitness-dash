@@ -226,8 +226,8 @@ Logging switches on once the app has reached the log service on this
 address; on a deployment without it, the app only reads.
 
 - "Start workout A" (or B, C …) on the start page starts the next plan. The
-  workout is its own page (`#training`): every exercise shows the values from last time,
-  "Done" takes them, "Adjust" changes them for all sets or per set,
+  workout is its own page (`#training`): every exercise shows the values from
+  last time, "Done" takes them, "Adjust" changes them for all sets or per set,
   "Skip" logs a skip. Exercises can be done in any order, and an extra
   exercise can be added for this workout only; the plan stays as it is.
 - Every step is saved on the phone first and then sent. Without signal the
